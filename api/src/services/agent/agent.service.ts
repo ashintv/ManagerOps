@@ -1,10 +1,13 @@
-import { createDeepAgent } from "deepagents";
+import { createDeepAgent, type DeepAgent } from "deepagents";
 import { ChatOllama } from "@langchain/ollama";
 import { randomUUID } from "crypto";
 import dotenv from "dotenv";
 import { DeepAgentPrompt } from "./agent.prompts.js";
-import { createIssueTool, listPRsTool } from "./agent.tools.service.js";
+import { ToolService } from "./agent.tools.service.js";
 import { MilvusStore } from "./milvus.store.js";
+import type { RedisService } from "../redis/redis.service.js";
+import type { GitHubService } from "../github/github.service.js";
+import type { Credentials, GitCredentials } from "../../types.js";
 dotenv.config();
 
 const model = new ChatOllama({
@@ -12,42 +15,93 @@ const model = new ChatOllama({
     baseUrl: process.env.OLLAMA_BASE_URL!,
 });
 
+
+
 export class AgentService {
     private store = new MilvusStore();
-    
-    private agents = new Map<string, any>();
-    
-    async createAgent(): Promise<{ agentId: string }> {
-        await this.store.ready;
-        //will pass the tools later
-        const agent = createDeepAgent({
-            model,
-            tools: [listPRsTool, createIssueTool],
-            systemPrompt: DeepAgentPrompt(),
-            store: this.store,
+    private toolService: ToolService;
+    private redis: RedisService;
+
+
+    //TODO 
+    constructor(redis: RedisService, git: GitHubService) {
+        this.store.ready.then(() => {
+            console.log("[AgentService] Milvus store ready");
         });
-        const agentId = randomUUID();
-        this.agents.set(agentId, agent);
-        console.log(`[AgentService] Agent created: ${agentId}`);
-        return { agentId };
+
+        this.toolService = new ToolService(git);
+        this.redis = redis;
     }
 
-    getAgentStatus(agentId: string): { exists: boolean; agentId: string } {
-        return { agentId, exists: this.agents.has(agentId) };
+
+    // alwas return 
+    private async LoadCredials(channel: string): Promise<Credentials> {
+        const credentials = await this.redis.get(channel);
+        if (!credentials) {
+            throw new Error(`No credentials found for channel: ${channel}`);
+        }
+
+
+        // always add key
+        /**
+         *  [Channel]:{
+         *      git : {
+         *         token: "token",
+         *         repo: "repo",
+         *         owner: "owner"
+         *      },
+         * 
+         *      milvus : {......}
+         *      members: {.......}
+         * 
+         *      meta: {
+         *          desc: "this project focs"
+         *          members: { "user1": { "role": "admin" , slack: "asas_user1" } } 
+         * 
+         *      }
+         * 
+         *  }
+         */
+        const data: Credentials = JSON.parse(credentials as string);
+        return data;
     }
-    // need to implement proper fetching logic
-    async runAgent(agentId: string, slackChannel: string, userPrompt: string): Promise<string> {
-        const agent = this.agents.get(agentId);
-        if (!agent) throw new Error(`Agent not found: ${agentId}`);
-        console.log(`[AgentService] Running agent ${agentId} on channel ${slackChannel}`);
-        const query = `[Slack channel: ${slackChannel}]\n${userPrompt}`;
-        const result = await agent.invoke({
-            messages: [{ role: "user", content: query }],
+
+
+    async createAgent(channel: string): Promise<DeepAgent> {
+        await this.store.ready;
+        //will pass the tools later
+        const cred = await this.LoadCredials(channel);
+
+        //TODO: add the system prompt with incted data
+        //FIXME:
+        const project: string = JSON.stringify(cred.meta)
+        return createDeepAgent({
+            model,
+            tools: this.toolService.LoadTools(cred.git),
+            systemPrompt: DeepAgentPrompt(channel, project),
+            store: this.store,
         });
-        const content = result.messages?.[result.messages.length - 1]?.content ?? "No content found.";
-        console.log(`[AgentService] Agent ${agentId} finished.`);
-        return content;
+
     }
+
+
+    private async runtime() {
+
+        
+        // subscr to pubsub
+
+        // case : simple query -> rag agent
+
+        // case: new info -> make content rich(llm) -> milvus
+
+        // case: actinale -> deep agent
+
+
+
+    }
+
+
+
 }
 
 
