@@ -16,6 +16,9 @@ app.listen(3000, async () => {
     await redis_service.connect();
     console.log("[Redis] Connected");
 
+    // Attach Redis to Slack service so incoming events can be enqueued to SLACK_QUEUE
+    slack_service.setRedis(redis_service);
+
     // Start Slack Socket Mode listener — enqueues all incoming events to SLACK_QUEUE
     await slack_service.start();
 

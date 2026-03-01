@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { slack_service, redis_service } from "../index.js";
+import { slack_service, redis_service, agent_service } from "../index.js";
 
 const router = Router();
 
@@ -71,16 +71,26 @@ function slugifyTitle(title: string): string {
 }
 
 /**
- * Fetch all Slack channel names (public + private) the bot can see.
+ * Fetch ALL Slack channel names (public + private) the bot can see.
+ * Uses cursor-based pagination to handle workspaces with >200 channels.
  * Returns a Set<string> of channel names for O(1) lookup.
  */
 async function fetchExistingChannelNames(): Promise<Set<string>> {
-    const raw = await slack_service.listChannels();
-    const data = JSON.parse(raw);
-    if (!data.ok) throw new Error(`Slack listChannels error: ${data.error}`);
-    const names = new Set<string>(
-        (data.channels as any[]).map((c: any) => c.name as string)
-    );
+    const names = new Set<string>();
+    let cursor: string | undefined;
+
+    do {
+        const raw = await slack_service.listChannels(200, cursor);
+        const page = JSON.parse(raw);
+        if (!page.ok) throw new Error(`Slack listChannels error: ${page.error}`);
+
+        for (const ch of (page.channels as any[])) {
+            names.add(ch.name as string);
+        }
+
+        cursor = page.response_metadata?.next_cursor || undefined;
+    } while (cursor);
+
     return names;
 }
 
@@ -208,9 +218,22 @@ router.post("/", async (req, res) => {
             inviteErrors,
         };
 
-        // ── 5. Save to Redis cache ─────────────────────────────────────────────
-        await redis_service.set(projectId, projectRecord);
-        console.log(`[Project] ✅ Saved to Redis: ${projectId}`);
+        // ── 5. Save project record to Redis (namespaced key) ──────────────────
+        await redis_service.set(`project:${projectId}`, projectRecord);
+        console.log(`[Project] ✅ Saved to Redis: project:${projectId}`);
+
+        // ── 6. Store GitCredentials separately so the agent can load them ──────
+        // Stored under "git:<channelId>" — token is kept here (not in project record)
+        await redis_service.set(`git:${slackChannelId}`, {
+            token: git.token,
+            owner: git.org ?? git.user,
+            repo:  git.repoName,
+        });
+        console.log(`[Project] ✅ Git credentials stored for channel: ${slackChannelId}`);
+
+        // ── 7. Invalidate any cached agent for this channel ────────────────────
+        // Forces the runtime loop to rebuild the agent with the new credentials
+        agent_service.invalidateAgentCache(slackChannelId);
 
         res.status(201).json({
             message: "Project created successfully",
@@ -298,7 +321,8 @@ router.get("/workspace-members", async (_req, res) => {
 router.get("/:channelId", async (req, res) => {
     try {
         const projectId = req.params.channelId;
-        const project = await redis_service.get(projectId);
+        // Look up by namespaced key
+        const project = await redis_service.get(`project:${projectId}`);
 
         if (!project) {
             res.status(404).json({ error: "Project not found" });

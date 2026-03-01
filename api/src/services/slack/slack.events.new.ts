@@ -1,6 +1,9 @@
 import WebSocket from "ws";
 import axios, { type AxiosInstance } from "axios";
 import dotenv from "dotenv";
+import type { RedisService } from "../redis/redis.service.js";
+import type { SlackQueueMessage } from "../../types.js";
+import { CHANNELS } from "../../config/channels.config.js";
 dotenv.config();
 
 /**
@@ -13,12 +16,13 @@ dotenv.config();
  *  - Deduplication: tracks processed envelope IDs to avoid double-handling on reconnect
  *  - Auto-reconnect with exponential back-off on close/error
  *  - HTTP API helpers: send messages, read history, manage channels
- *  - Auto-replies to DMs and channel @mentions
+ *  - Enqueues incoming message/app_mention events to SLACK_QUEUE for agent processing
  */
 export class SlackRawSocket {
     private ws: WebSocket | null = null;
     private appToken: string;
     private http: AxiosInstance;
+    private redis: RedisService | null = null;
 
     // Reconnect state
     private reconnectDelay = 1_000;   // starts at 1s, doubles each attempt
@@ -44,6 +48,14 @@ export class SlackRawSocket {
                 "Content-Type": "application/json",
             },
         });
+    }
+
+    /**
+     * Attach a RedisService so incoming events can be enqueued to SLACK_QUEUE.
+     * Call this after Redis is connected (i.e. after redis_service.connect()).
+     */
+    setRedis(redis: RedisService): void {
+        this.redis = redis;
     }
 
     // ─── Socket Mode (WebSocket) ───────────────────────────────────────────────
@@ -111,7 +123,7 @@ export class SlackRawSocket {
 
     /** Handle a single Socket Mode frame */
     private async handleFrame(frame: any) {
-        const { type, envelope_id, payload } = frame;
+        const { type, envelope_id, payload, accepts_response_payload } = frame;
 
         switch (type) {
             case "hello":
@@ -145,7 +157,7 @@ export class SlackRawSocket {
                 await this.ack(envelope_id);
 
                 // Process asynchronously — errors won't affect the ACK
-                this.processEvent(payload).catch((err) =>
+                this.processEvent(payload, envelope_id).catch((err) =>
                     console.error("[Slack] ✘ processEvent error:", err)
                 );
                 break;
@@ -190,10 +202,11 @@ export class SlackRawSocket {
     // ─── Event Processing ──────────────────────────────────────────────────────
 
     /** Route a Slack event payload to the correct handler */
-    private async processEvent(payload: any) {
+    private async processEvent(payload: any, envelopeId: string) {
         const eventType = payload?.type ?? "unknown";
         const innerEvent = payload?.event ?? payload;
         const innerType = innerEvent?.type ?? eventType;
+        const teamId: string = payload?.team_id ?? innerEvent?.team ?? "";
 
         console.log(`[Slack] 🔥 Event type: ${eventType} | inner: ${innerType}`);
         console.log(`[Slack] 📦 Payload:`, JSON.stringify(innerEvent, null, 2));
@@ -208,16 +221,25 @@ export class SlackRawSocket {
                 const text: string = innerEvent.text ?? "";
                 const channel: string = innerEvent.channel ?? "";
                 const channelType: string = innerEvent.channel_type ?? "";
+                const ts: string = innerEvent.ts ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
 
-                if (channelType === "im") {
-                    // ── Direct Message ─────────────────────────────────────────
-                    console.log(`[Slack] 💬 DM from ${user}: ${text}`);
-                    await this.replyToMessage(channel, text, user, threadTs);
-                } else {
-                    // ── Group / Channel message (log only; reply on @mention) ──
-                    console.log(`[Slack] 💬 Message from ${user} in ${channel} [${channelType}]: ${text}`);
-                }
+                console.log(`[Slack] 💬 Message from ${user} in ${channel} [${channelType}]: ${text}`);
+
+                // Enqueue to SLACK_QUEUE for agent processing
+                await this.enqueueMessage({
+                    envelopeId,
+                    eventType: "message",
+                    userId: user,
+                    channelId: channel,
+                    channelType,
+                    text,
+                    ts,
+                    threadTs,
+                    teamId,
+                    enqueuedAt: new Date().toISOString(),
+                    raw: innerEvent,
+                });
                 break;
             }
 
@@ -226,13 +248,28 @@ export class SlackRawSocket {
                 const user: string = innerEvent.user ?? "";
                 const rawText: string = innerEvent.text ?? "";
                 const channel: string = innerEvent.channel ?? "";
+                const ts: string = innerEvent.ts ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
 
                 // Strip the mention tag (e.g. <@U0AHVQFG90C>)
                 const text = rawText.replace(/<@[A-Z0-9]+>/g, "").trim();
 
                 console.log(`[Slack] 🤖 Mention from ${user} in ${channel}: ${text}`);
-                await this.replyToMessage(channel, text, user, threadTs);
+
+                // Enqueue to SLACK_QUEUE for agent processing
+                await this.enqueueMessage({
+                    envelopeId,
+                    eventType: "app_mention",
+                    userId: user,
+                    channelId: channel,
+                    channelType: "channel",
+                    text,
+                    ts,
+                    threadTs,
+                    teamId,
+                    enqueuedAt: new Date().toISOString(),
+                    raw: innerEvent,
+                });
                 break;
             }
 
@@ -263,35 +300,23 @@ export class SlackRawSocket {
     }
 
     /**
-     * Reply to a message.
-     * - DMs: echoes the user's message back.
-     * - Channel @mentions: acknowledges and echoes the request.
-     * Replies in-thread when a thread_ts is present.
+     * Enqueue a SlackQueueMessage to SLACK_QUEUE for agent processing.
+     * Logs a warning if Redis is not yet attached.
      */
-    private async replyToMessage(
-        channel: string,
-        userText: string,
-        userId: string,
-        threadTs?: string
-    ) {
-        const replyText = userText
-            ? `<@${userId}> You said: *${userText}*`
-            : `<@${userId}> 👋 Hey! I'm your M-ops bot. Mention me with a command to get started.`;
-
+    private async enqueueMessage(msg: SlackQueueMessage): Promise<void> {
+        if (!msg.text.trim()) {
+            console.log(`[Slack] ⏭ Skipping empty message from ${msg.userId}`);
+            return;
+        }
+        if (!this.redis) {
+            console.warn("[Slack] ⚠ Redis not attached — message not enqueued. Call setRedis() after connect.");
+            return;
+        }
         try {
-            const res = await this.http.post("/chat.postMessage", {
-                channel,
-                text: replyText,
-                ...(threadTs ? { thread_ts: threadTs } : {}),
-            });
-
-            if (!res.data.ok) {
-                console.error(`[Slack] ✘ chat.postMessage error: ${res.data.error}`);
-            } else {
-                console.log(`[Slack] ✉ Replied to ${userId} in ${channel}`);
-            }
-        } catch (err: any) {
-            console.error(`[Slack] ✘ Failed to reply:`, err?.response?.data ?? err?.message ?? err);
+            await this.redis.enqueue(CHANNELS.SLACK_QUEUE, msg);
+            console.log(`[Slack] ✔ Enqueued [${msg.eventType}] from ${msg.userId} in ${msg.channelId} → ${CHANNELS.SLACK_QUEUE}`);
+        } catch (err) {
+            console.error("[Slack] ✘ Failed to enqueue message:", err);
         }
     }
 
@@ -336,16 +361,20 @@ export class SlackRawSocket {
         }
     }
 
-    /** List all channels the bot has access to */
-    async listChannels(): Promise<string> {
+    /** List all channels the bot has access to (single page, optional cursor for pagination) */
+    async listChannels(limit = 200, cursor?: string): Promise<string> {
         try {
             const res = await this.http.get("/conversations.list", {
-                params: { types: "public_channel,private_channel", limit: 100 },
+                params: {
+                    types: "public_channel,private_channel",
+                    limit,
+                    ...(cursor ? { cursor } : {}),
+                },
             });
-            if (!res.data.ok) return `Slack error: ${res.data.error}`;
+            if (!res.data.ok) return JSON.stringify({ ok: false, error: res.data.error });
             return JSON.stringify(res.data);
         } catch (err: any) {
-            return `Error listing channels: ${err?.message ?? err}`;
+            return JSON.stringify({ ok: false, error: err?.message ?? String(err) });
         }
     }
 
