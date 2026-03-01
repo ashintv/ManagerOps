@@ -24,9 +24,6 @@ export class AgentService {
     private toolService: ToolService;
     private slackSocket: SlackRawSocket;
 
-    /** Cache of agents keyed by channelId — avoids recreating on every message */
-    private agentCache = new Map<string, any>();
-
     constructor(redis: RedisService, githubService: GitHubService) {
         this.redis = redis;
         this.slackSocket = new SlackRawSocket();
@@ -52,17 +49,6 @@ export class AgentService {
             systemPrompt: DeepAgentPrompt(channel),
             store: this.store,
         });
-    }
-
-    /**
-     * Evict the cached agent for a channel so it is rebuilt on the next message.
-     * Call this whenever the channel's GitHub credentials are updated (e.g. new project created).
-     */
-    invalidateAgentCache(channelId: string): void {
-        if (this.agentCache.has(channelId)) {
-            this.agentCache.delete(channelId);
-            console.log(`[AgentService] 🗑 Agent cache invalidated for channel ${channelId}`);
-        }
     }
 
     /**
@@ -104,7 +90,7 @@ export class AgentService {
     /**
      * Blocking runtime loop.
      * Dequeues one SlackQueueMessage at a time from SLACK_QUEUE,
-     * gets (or creates) the cached agent for that channel, and invokes it.
+     * builds a fresh agent for that channel, and invokes it.
      * Sends the agent's reply back to the originating Slack channel/thread.
      * Runs forever until the process exits.
      */
@@ -134,20 +120,9 @@ export class AgentService {
             console.log(`[AgentService] 📨 Processing [${job.eventType}] from ${job.userId} in ${job.channelId}: "${job.text}"`);
 
             try {
-                // Get cached agent or create a new one for this channel
-                let agent = this.agentCache.get(job.channelId);
-                if (!agent) {
-                    await this.store.ready;
-                    const tools = await this.toolService.LoadTools(job.channelId);
-                    agent = createDeepAgent({
-                        model,
-                        tools,
-                        systemPrompt: DeepAgentPrompt(job.channelId),
-                        store: this.store,
-                    });
-                    this.agentCache.set(job.channelId, agent);
-                    console.log(`[AgentService] ✔ Agent created for channel ${job.channelId}`);
-                }
+                // Build a fresh agent for every message
+                const agent = await this.buildAgent(job.channelId);
+                console.log(`[AgentService] ✔ Agent created for channel ${job.channelId}`);
 
                 const query = `[Slack channel: ${job.channelId}]\n${job.text}`;
                 const result = await agent.invoke({

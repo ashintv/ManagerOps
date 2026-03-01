@@ -231,10 +231,6 @@ router.post("/", async (req, res) => {
         });
         console.log(`[Project] ✅ Git credentials stored for channel: ${slackChannelId}`);
 
-        // ── 7. Invalidate any cached agent for this channel ────────────────────
-        // Forces the runtime loop to rebuild the agent with the new credentials
-        agent_service.invalidateAgentCache(slackChannelId);
-
         res.status(201).json({
             message: "Project created successfully",
             project: projectRecord,
