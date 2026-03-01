@@ -1,6 +1,5 @@
 import { createDeepAgent } from "deepagents";
 import { ChatOllama } from "@langchain/ollama";
-import { randomUUID } from "crypto";
 import dotenv from "dotenv";
 import { DeepAgentPrompt } from "./agent.prompts.js";
 import { ToolService } from "./agent.tools.service.js";
@@ -28,9 +27,6 @@ export class AgentService {
     /** Cache of agents keyed by channelId — avoids recreating on every message */
     private agentCache = new Map<string, any>();
 
-    /** Named agents created via HTTP (keyed by agentId UUID) */
-    private agents = new Map<string, any>();
-
     constructor(redis: RedisService, githubService: GitHubService) {
         this.redis = redis;
         this.slackSocket = new SlackRawSocket();
@@ -42,28 +38,20 @@ export class AgentService {
         });
     }
 
-    // ─── Agent Lifecycle ──────────────────────────────────────────────────────
+    // ─── Agent Helpers ────────────────────────────────────────────────────────
 
     /**
-     * Create a named agent (keyed by UUID) for use via HTTP routes.
+     * Build a fresh agent for the given channel (loads tools + credentials from Redis).
      */
-    async createAgent(channel: string): Promise<{ agentId: string }> {
+    private async buildAgent(channel: string) {
         await this.store.ready;
         const tools = await this.toolService.LoadTools(channel);
-        const agent = createDeepAgent({
+        return createDeepAgent({
             model,
             tools,
             systemPrompt: DeepAgentPrompt(channel),
             store: this.store,
         });
-        const agentId = randomUUID();
-        this.agents.set(agentId, agent);
-        console.log(`[AgentService] Agent created: ${agentId}`);
-        return { agentId };
-    }
-
-    getAgentStatus(agentId: string): { exists: boolean; agentId: string } {
-        return { agentId, exists: this.agents.has(agentId) };
     }
 
     /**
@@ -77,16 +65,21 @@ export class AgentService {
         }
     }
 
-    async runAgent(agentId: string, slackChannel: string, userPrompt: string): Promise<string> {
-        const agent = this.agents.get(agentId);
-        if (!agent) throw new Error(`Agent not found: ${agentId}`);
-        console.log(`[AgentService] Running agent ${agentId} on channel ${slackChannel}`);
+    /**
+     * Run the agent for a given channel and user prompt directly (no pre-created agent needed).
+     * Used by HTTP routes — builds the agent on the fly, runs it, and returns the response.
+     */
+    async runAgent(slackChannel: string, userPrompt: string): Promise<string> {
+        console.log(`[AgentService] Running agent on channel ${slackChannel}`);
+        const agent = await this.buildAgent(slackChannel);
         const query = `[Slack channel: ${slackChannel}]\n${userPrompt}`;
         const result = await agent.invoke({
             messages: [{ role: "user", content: query }],
         });
-        const content = result.messages?.[result.messages.length - 1]?.content ?? "No content found.";
-        console.log(`[AgentService] Agent ${agentId} finished.`);
+        const raw = result.messages?.[result.messages.length - 1]?.content ?? "No content found.";
+        // content may be a string or an array of content blocks — normalise to string
+        const content = typeof raw === "string" ? raw : JSON.stringify(raw);
+        console.log(`[AgentService] Agent finished for channel ${slackChannel}.`);
         return content;
     }
 
@@ -161,9 +154,9 @@ export class AgentService {
                     messages: [{ role: "user", content: query }],
                 });
 
-                // Extract the last assistant message as the reply text
-                const replyContent: string =
-                    result.messages?.[result.messages.length - 1]?.content ?? "";
+                // Extract the last assistant message as the reply text (normalise to string)
+                const raw = result.messages?.[result.messages.length - 1]?.content ?? "";
+                const replyContent: string = typeof raw === "string" ? raw : JSON.stringify(raw);
 
                 console.log(`[AgentService] ✔ Agent response for ${job.channelId}:`, replyContent);
 

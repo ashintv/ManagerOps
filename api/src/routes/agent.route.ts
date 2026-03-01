@@ -6,47 +6,27 @@ const router = Router();
 
 // ─── Zod Schemas ──────────────────────────────────────────────────────────────
 
-const CreateAgentSchema = z.object({
-    channel: z.string().min(1, "channel is required"),
-});
-
 const RunAgentSchema = z.object({
-    agentId:     z.string().uuid("agentId must be a valid UUID"),
     slackChannel: z.string().min(1, "slackChannel is required"),
-    userPrompt:  z.string().min(1, "userPrompt is required"),
+    userPrompt:   z.string().min(1, "userPrompt is required"),
 });
 
-
-router.get("/status/:agentId", (req, res) => {
-    const status = agent_service.getAgentStatus(req.params.agentId);
-    res.json(status);
-});
-
-
-router.post("/create-agent", async (req, res) => {
-    const parsed = CreateAgentSchema.safeParse(req.body);
-    if (!parsed.success) {
-        res.status(400).json({ error: "Validation failed", issues: parsed.error.flatten() });
-        return;
-    }
-    try {
-        const { agentId } = await agent_service.createAgent(parsed.data.channel);
-        res.json({ message: "Agent created successfully", agentId });
-    } catch (err: any) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-
-router.post("/run-agent", async (req, res) => {
+/**
+ * POST /api/agent/run
+ * Body: { slackChannel: string, userPrompt: string }
+ *
+ * Builds an agent for the given channel on the fly, invokes it with the user prompt,
+ * and returns the agent's response. No pre-created agentId needed.
+ */
+router.post("/run", async (req, res) => {
     const parsed = RunAgentSchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "Validation failed", issues: parsed.error.flatten() });
         return;
     }
     try {
-        const { agentId, slackChannel, userPrompt } = parsed.data;
-        const result = await agent_service.runAgent(agentId, slackChannel, userPrompt);
+        const { slackChannel, userPrompt } = parsed.data;
+        const result = await agent_service.runAgent(slackChannel, userPrompt);
         res.json({ message: "Agent run successfully", slackChannel, userPrompt, result });
     } catch (err: any) {
         res.status(500).json({ error: err.message });
