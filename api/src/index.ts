@@ -8,7 +8,7 @@ import { GitHubService } from "./services/github/github.service.js";
 
 import { SlackRawSocket } from "./services/slack/slack.events.new.js"; 
 export const redis_service = new RedisService();
-export const slack_service = new SlackRawSocket();
+export const slack_service = new SlackRawSocket(redis_service);
 export const git_service = new GitHubService();
 export const agent_service = new AgentService(redis_service , git_service);
 // const slackRawSocket = new SlackRawSocket(redis);
