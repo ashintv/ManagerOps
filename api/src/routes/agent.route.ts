@@ -1,7 +1,20 @@
 import { Router } from "express";
+import { z } from "zod";
 import { agent_service } from "../index.js";
 
 const router = Router();
+
+// ─── Zod Schemas ──────────────────────────────────────────────────────────────
+
+const CreateAgentSchema = z.object({
+    channel: z.string().min(1, "channel is required"),
+});
+
+const RunAgentSchema = z.object({
+    agentId:     z.string().uuid("agentId must be a valid UUID"),
+    slackChannel: z.string().min(1, "slackChannel is required"),
+    userPrompt:  z.string().min(1, "userPrompt is required"),
+});
 
 
 router.get("/status/:agentId", (req, res) => {
@@ -11,13 +24,13 @@ router.get("/status/:agentId", (req, res) => {
 
 
 router.post("/create-agent", async (req, res) => {
+    const parsed = CreateAgentSchema.safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: "Validation failed", issues: parsed.error.flatten() });
+        return;
+    }
     try {
-        const { channel } = req.body as { channel: string };
-        if (!channel) {
-            res.status(400).json({ error: "channel is required" });
-            return;
-        }
-        const { agentId } = await agent_service.createAgent(channel);
+        const { agentId } = await agent_service.createAgent(parsed.data.channel);
         res.json({ message: "Agent created successfully", agentId });
     } catch (err: any) {
         res.status(500).json({ error: err.message });
@@ -26,8 +39,13 @@ router.post("/create-agent", async (req, res) => {
 
 
 router.post("/run-agent", async (req, res) => {
+    const parsed = RunAgentSchema.safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: "Validation failed", issues: parsed.error.flatten() });
+        return;
+    }
     try {
-        const { agentId, slackChannel, userPrompt } = req.body;
+        const { agentId, slackChannel, userPrompt } = parsed.data;
         const result = await agent_service.runAgent(agentId, slackChannel, userPrompt);
         res.json({ message: "Agent run successfully", slackChannel, userPrompt, result });
     } catch (err: any) {

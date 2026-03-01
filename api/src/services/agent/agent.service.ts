@@ -8,7 +8,7 @@ import { MilvusStore } from "./milvus.store.js";
 import { SlackRawSocket } from "../slack/slack.events.new.js";
 import type { RedisService } from "../redis/redis.service.js";
 import type { GitHubService } from "../github/github.service.js";
-import type { GitCredentials, SlackQueueMessage } from "../../types.js";
+import type { SlackQueueMessage } from "../../types.js";
 import { CHANNELS } from "../../config/channels.config.js";
 
 dotenv.config();
@@ -20,8 +20,10 @@ const model = new ChatOllama({
 
 export class AgentService {
     private redis: RedisService;
-    private store = new MilvusStore();
+    /** Single shared Milvus store — used by both AgentService and ToolService */
+    private store: MilvusStore;
     private toolService: ToolService;
+    private slackSocket: SlackRawSocket;
 
     /** Cache of agents keyed by channelId — avoids recreating on every message */
     private agentCache = new Map<string, any>();
@@ -31,25 +33,13 @@ export class AgentService {
 
     constructor(redis: RedisService, githubService: GitHubService) {
         this.redis = redis;
-        this.toolService = new ToolService(redis, githubService, new SlackRawSocket());
+        this.slackSocket = new SlackRawSocket();
+        // Create a single MilvusStore and pass it into ToolService to avoid duplicate connections
+        this.store = new MilvusStore();
+        this.toolService = new ToolService(redis, githubService, this.slackSocket, this.store);
         this.store.ready.then(() => {
             console.log("[AgentService] Milvus store ready");
         });
-    }
-
-    // ─── Credential Loader ────────────────────────────────────────────────────
-
-    /**
-     * Load GitHub credentials for a channel from Redis.
-     * Falls back to environment variables if nothing is stored.
-     */
-    private async loadCredentials(channel: string): Promise<GitCredentials> {
-        const stored = await this.redis.get<GitCredentials>(channel);
-        return {
-            token: stored?.token ?? process.env.GITHUB_TOKEN ?? "",
-            owner: stored?.owner ?? process.env.GITHUB_OWNER ?? "",
-            repo:  stored?.repo  ?? process.env.GITHUB_REPO  ?? "",
-        };
     }
 
     // ─── Agent Lifecycle ──────────────────────────────────────────────────────
@@ -63,7 +53,7 @@ export class AgentService {
         const agent = createDeepAgent({
             model,
             tools,
-            systemPrompt: DeepAgentPrompt(),
+            systemPrompt: DeepAgentPrompt(channel),
             store: this.store,
         });
         const agentId = randomUUID();
@@ -74,6 +64,17 @@ export class AgentService {
 
     getAgentStatus(agentId: string): { exists: boolean; agentId: string } {
         return { agentId, exists: this.agents.has(agentId) };
+    }
+
+    /**
+     * Evict the cached agent for a channel so it is rebuilt on the next message.
+     * Call this whenever the channel's GitHub credentials are updated (e.g. new project created).
+     */
+    invalidateAgentCache(channelId: string): void {
+        if (this.agentCache.has(channelId)) {
+            this.agentCache.delete(channelId);
+            console.log(`[AgentService] 🗑 Agent cache invalidated for channel ${channelId}`);
+        }
     }
 
     async runAgent(agentId: string, slackChannel: string, userPrompt: string): Promise<string> {
@@ -111,6 +112,7 @@ export class AgentService {
      * Blocking runtime loop.
      * Dequeues one SlackQueueMessage at a time from SLACK_QUEUE,
      * gets (or creates) the cached agent for that channel, and invokes it.
+     * Sends the agent's reply back to the originating Slack channel/thread.
      * Runs forever until the process exits.
      */
     async startRuntime(): Promise<void> {
@@ -147,7 +149,7 @@ export class AgentService {
                     agent = createDeepAgent({
                         model,
                         tools,
-                        systemPrompt: DeepAgentPrompt(),
+                        systemPrompt: DeepAgentPrompt(job.channelId),
                         store: this.store,
                     });
                     this.agentCache.set(job.channelId, agent);
@@ -158,10 +160,31 @@ export class AgentService {
                 const result = await agent.invoke({
                     messages: [{ role: "user", content: query }],
                 });
-                console.log(`[AgentService] ✔ Agent response for ${job.channelId}:`, result);
+
+                // Extract the last assistant message as the reply text
+                const replyContent: string =
+                    result.messages?.[result.messages.length - 1]?.content ?? "";
+
+                console.log(`[AgentService] ✔ Agent response for ${job.channelId}:`, replyContent);
+
+                // Send the agent's reply back to Slack (thread if possible)
+                if (replyContent.trim()) {
+                    const replyTs = job.threadTs ?? job.ts;
+                    await this.slackSocket.sendMessage(job.channelId, replyContent, replyTs);
+                    console.log(`[AgentService] ✉ Reply sent to ${job.channelId} (thread: ${replyTs})`);
+                }
 
             } catch (err: any) {
                 console.error(`[AgentService] ✘ Agent invocation error:`, err);
+                // Notify the user in Slack that something went wrong
+                try {
+                    const replyTs = job.threadTs ?? job.ts;
+                    await this.slackSocket.sendMessage(
+                        job.channelId,
+                        `<@${job.userId}> ⚠️ Sorry, I encountered an error processing your request. Please try again.`,
+                        replyTs
+                    );
+                } catch { /* best-effort */ }
             }
         }
     }

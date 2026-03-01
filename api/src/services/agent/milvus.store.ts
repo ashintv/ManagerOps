@@ -151,9 +151,16 @@ export class MilvusStore extends BaseStore {
   }
 
   private async _listNs(op: ListNamespacesOperation): Promise<string[][]> {
-    const res = await this.client.query({ collection_name: COLLECTION, filter: `id like "%"`, output_fields: ["ns"], limit: op.limit + op.offset });
+    const limit  = op.limit  ?? 100;
+    const offset = op.offset ?? 0;
+    const res = await this.client.query({
+      collection_name: COLLECTION,
+      filter: `id like "%"`,
+      output_fields: ["ns"],
+      limit: limit + offset,
+    });
     const unique = [...new Set((res.data ?? []).map((r: any) => r.ns as string))];
-    return unique.slice(op.offset, op.offset + op.limit).map((ns) => this.nsArr(ns));
+    return unique.slice(offset, offset + limit).map((ns) => this.nsArr(ns));
   }
 
   // ─── Document Ingestion ────────────────────────────────────────────────────

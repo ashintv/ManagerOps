@@ -16,11 +16,12 @@ export class ToolService {
   private slackService: SlackRawSocket;
   private store: MilvusStore;
 
-  constructor(redis: RedisService, githubService: GitHubService, slackService: SlackRawSocket) {
+  constructor(redis: RedisService, githubService: GitHubService, slackService: SlackRawSocket, store?: MilvusStore) {
     this.redis = redis;
     this.githubService = githubService;
     this.slackService = slackService;
-    this.store = new MilvusStore();
+    // Accept an externally-created store (shared with AgentService) or create a new one
+    this.store = store ?? new MilvusStore();
   }
 
   // ─── Combined Tool Loader ─────────────────────────────────────────────────
@@ -33,7 +34,8 @@ export class ToolService {
    * @param channel  Slack channel ID (e.g. "C0AHB41FU79")
    */
   async LoadTools(channel: string) {
-    const stored = await this.redis.get<GitCredentials>(channel);
+    // Credentials are stored under "git:<channelId>" (set by project.route.ts on project creation)
+    const stored = await this.redis.get<GitCredentials>(`git:${channel}`);
 
     const cred: Credentials = {
       token: stored?.token ?? process.env.GITHUB_TOKEN ?? "",
