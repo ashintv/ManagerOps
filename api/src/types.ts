@@ -25,10 +25,7 @@ export type SlackEventType =
     | "app_home_opened"
     | string;
 
-/**
- * Normalised Slack message envelope pushed onto the Redis queue.
- * Every field needed to identify who sent what, where, and when.
- */
+
 export interface SlackQueueMessage {
     /** Unique envelope ID from Socket Mode (for deduplication) */
     envelopeId: string;
