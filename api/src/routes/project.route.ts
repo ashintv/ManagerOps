@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { slack_service, redis_service, agent_service } from "../index.js";
+import { slack_service, redis_service } from "../index.js";
+import { CHANNELS } from "../config/channels.config.js";
+import type { SlackQueueMessage } from "../types.js";
 
 const router = Router();
 
@@ -230,6 +232,44 @@ router.post("/", async (req, res) => {
             repo:  git.repoName,
         });
         console.log(`[Project] ✅ Git credentials stored for channel: ${slackChannelId}`);
+
+        // ── 7. Enqueue project initialization message for the agent ───────────
+        // The runtime loop will dequeue this and run the agent with the init prompt.
+        const teamSummary = projectRecord.team.users
+            .map((u) => `• ${u.name ?? u.slackName} (<@${u.slackId}>) — role: ${u.role ?? "unspecified"}, skills: ${u.skills.join(", ") || "none"}, level: ${u.experience?.level ?? "unknown"}`)
+            .join("\n");
+
+        const initText =
+            `[PROJECT INITIALIZATION]\n` +
+            `A new project has just been created. Here are the details:\n\n` +
+            `Project: ${metadata.title}\n` +
+            `Description: ${metadata.description}\n` +
+            `Priority: ${metadata.priority}\n` +
+            `Status: ${metadata.status}\n` +
+            `Repository: ${git.repoName} (owner: ${git.org ?? git.user})\n\n` +
+            `Team members:\n${teamSummary}\n\n` +
+            `Your tasks:\n` +
+            `1. Send a warm welcome message to the channel introducing yourself as the project manager.\n` +
+            `2. Briefly summarise the project goals and priorities.\n` +
+            `3. Review the team members' skills and experience.\n` +
+            `4. Based on the project description, identify the first set of tasks and assign them to the most suitable team members.\n` +
+            `5. Ask the team if they have any questions before getting started.`;
+
+        const initJob: SlackQueueMessage = {
+            envelopeId: `project_init_${slackChannelId}_${Date.now()}`,
+            eventType: "project_init",
+            userId: "SYSTEM",
+            channelId: slackChannelId,
+            channelType: "channel",
+            text: initText,
+            ts: String(Date.now()),
+            teamId: "SYSTEM",
+            enqueuedAt: new Date().toISOString(),
+            raw: {},
+        };
+
+        await redis_service.enqueue(CHANNELS.SLACK_QUEUE, initJob);
+        console.log(`[Project] 🤖 Agent init job enqueued for channel: ${slackChannelId}`);
 
         res.status(201).json({
             message: "Project created successfully",

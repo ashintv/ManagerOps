@@ -109,8 +109,12 @@ export class AgentService {
 
             if (!job) continue; // timeout — loop again
 
-            // Only process message / app_mention events
-            if (job.eventType !== "message" && job.eventType !== "app_mention") {
+            // Only process message, app_mention, and project_init events
+            if (
+                job.eventType !== "message" &&
+                job.eventType !== "app_mention" &&
+                job.eventType !== "project_init"
+            ) {
                 console.log(`[AgentService] ⏭ Skipping event type: ${job.eventType}`);
                 continue;
             }
