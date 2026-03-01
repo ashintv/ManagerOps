@@ -489,6 +489,135 @@ export class SlackRawSocket {
             return `Error listing members in workspace: ${err?.message ?? err}`;
         }
     }
+
+
+
+    getSlackTools(channel: string) {
+        return [
+            {
+                name: "list_members_in_channel",
+                description: "List all members in a Slack channel",
+                input_schema: {
+                    type: "object",
+                    properties: {},
+                    required: [],
+                },
+                handler: () => this.listMembersInChannel(channel),
+            },
+            {
+                name: "add_members_to_channel",
+                description: "Add members to a Slack channel",
+                input_schema: {
+                    type: "object",
+                    properties: {
+                        users: {
+                            type: "array",
+                            items: { type: "string" },
+                            description: "List of user IDs to add to the channel",
+                        },
+                    },
+                    required: ["users"],
+                },
+                handler: ({ users }: { users: string[] }) =>
+                    this.addMembersToChannel(channel, users),
+            },
+            {
+                name: "read_channel_history",
+                description: "Read message history from a Slack channel with cursor-based pagination",
+                input_schema: {
+                    type: "object",
+                    properties: {
+                        limit: {
+                            type: "number",
+                            description: "Number of messages to fetch (default 20)",
+                        },
+                        cursor: {
+                            type: "string",
+                            description: "Pagination cursor for next page of results",
+                        },
+                    },
+                    required: [],
+                },
+                handler: async ({ limit = 20, cursor }: { limit?: number; cursor?: string }) => {
+                    try {
+                        const res = await this.http.get("/conversations.history", {
+                            params: { channel, limit, ...(cursor ? { cursor } : {}) },
+                        });
+                        if (!res.data.ok) return `Slack error: ${res.data.error}`;
+                        return JSON.stringify(res.data);
+                    } catch (err: any) {
+                        return `Error fetching channel history: ${err?.message ?? err}`;
+                    }
+                },
+            },
+            {
+                name: "search_messages",
+                description: "Search messages in Slack",
+                input_schema: {
+                    type: "object",
+                    properties: {
+                        query: {
+                            type: "string",
+                            description: "Search query string",
+                        },
+                        cursor: {
+                            type: "string",
+                            description: "Pagination cursor for next page of results",
+                        },
+                        limit: {
+                            type: "number",
+                            description: "Number of results to return (default 20)",
+                        },
+                    },
+                    required: ["query"],
+                },
+                handler: async ({
+                    query,
+                    cursor,
+                    limit = 20,
+                }: {
+                    query: string;
+                    cursor?: string;
+                    limit?: number;
+                }) => {
+                    try {
+                        const res = await this.http.get("/search.messages", {
+                            params: {
+                                query: `in:#${channel} ${query}`,
+                                count: limit,
+                                ...(cursor ? { cursor } : {}),
+                            },
+                        });
+                        if (!res.data.ok) return `Slack error: ${res.data.error}`;
+                        return JSON.stringify(res.data);
+                    } catch (err: any) {
+                        return `Error searching messages: ${err?.message ?? err}`;
+                    }
+                },
+            },
+            {
+                name: "send_message",
+                description: "Send a message to the Slack channel",
+                input_schema: {
+                    type: "object",
+                    properties: {
+                        text: {
+                            type: "string",
+                            description: "Message text to send",
+                        },
+                        thread_ts: {
+                            type: "string",
+                            description: "Thread timestamp to reply in a thread",
+                        },
+                    },
+                    required: ["text"],
+                },
+                handler: ({ text, thread_ts }: { text: string; thread_ts?: string }) =>
+                    this.sendMessage(channel, text, thread_ts),
+            },
+        ];
+
+    }
 }
 
 // Made with Bob
