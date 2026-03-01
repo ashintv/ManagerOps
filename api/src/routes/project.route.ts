@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { slack_service } from "../index.js";
+import { slack_service, redis_service } from "../index.js";
 
 const router = Router();
 
@@ -55,11 +55,47 @@ const CreateProjectSchema = z.object({
     git: GitSchema,
 });
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * Convert a project title into a valid Slack channel name.
+ * Rules: lowercase, alphanumeric + hyphens/underscores only, max 80 chars.
+ */
+function slugifyTitle(title: string): string {
+    return title
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 80);
+}
+
+/**
+ * Fetch all Slack channel names (public + private) the bot can see.
+ * Returns a Set<string> of channel names for O(1) lookup.
+ */
+async function fetchExistingChannelNames(): Promise<Set<string>> {
+    const raw = await slack_service.listChannels();
+    const data = JSON.parse(raw);
+    if (!data.ok) throw new Error(`Slack listChannels error: ${data.error}`);
+    const names = new Set<string>(
+        (data.channels as any[]).map((c: any) => c.name as string)
+    );
+    return names;
+}
+
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
 /**
  * POST /api/project
  * Create a new project with team members, git config, and metadata.
+ *
+ * Steps:
+ *  1. Validate request body with Zod
+ *  2. Create a new Slack channel derived from the project title
+ *  3. Invite all `users` (by slackId) into the new channel
+ *  4. Move successfully invited users from `pending` → `invited`
+ *  5. Save the full project record to Redis cache (key: project:<channelId>)
  */
 router.post("/", async (req, res) => {
     const parsed = CreateProjectSchema.safeParse(req.body);
@@ -75,18 +111,145 @@ router.post("/", async (req, res) => {
     const { users, invited, pending, metadata, git } = parsed.data;
 
     try {
-        // TODO: persist project to DB / Redis
+        // ── 1. Slugify title and verify channel name is not already taken ──────
+        const channelName = slugifyTitle(metadata.title);
+
+        const existingNames = await fetchExistingChannelNames();
+        if (existingNames.has(channelName)) {
+            res.status(409).json({
+                error: "Channel name already exists",
+                channelName,
+                suggestion: `${channelName}-${Date.now().toString(36)}`,
+            });
+            return;
+        }
+
+        // ── 2. Create Slack channel ────────────────────────────────────────────
+        const createResult = JSON.parse(
+            await slack_service.createChannel(channelName, true)
+        );
+
+        if (!createResult.ok) {
+            res.status(502).json({
+                error: "Failed to create Slack channel",
+                detail: createResult.error,
+            });
+            return;
+        }
+
+        const slackChannelId: string = createResult.channel.id;
+        const slackChannelName: string = createResult.channel.name;
+
+        console.log(`[Project] ✅ Slack channel created: #${slackChannelName} (${slackChannelId})`);
+
+        // ── 2. Invite all users into the channel ───────────────────────────────
+        const userSlackIds = users.map((u) => u.slackId);
+        const inviteResult = JSON.parse(
+            await slack_service.addMembersToChannel(slackChannelId, userSlackIds)
+        );
+
+        const inviteErrors: string[] = [];
+        if (!inviteResult.ok) {
+            // Non-fatal: log the error but continue
+            console.warn(`[Project] ⚠ Invite partial failure: ${inviteResult.error}`);
+            inviteErrors.push(inviteResult.error);
+        } else {
+            console.log(`[Project] ✅ Invited ${userSlackIds.length} user(s) to #${slackChannelName}`);
+        }
+
+        // ── 3. Update invited list: merge pending → invited ────────────────────
+        // Users that were in `pending` are now considered invited
+        const nowInvited = [
+            ...invited,
+            ...pending.map((u) => ({ ...u })),
+        ];
+
+        // ── 4. Build the project record ────────────────────────────────────────
+        const projectId = slackChannelId;
+        const projectRecord = {
+            id: projectId,
+            slackChannelId,
+            slackChannelName,
+            metadata: {
+                ...metadata,
+                slackChannel: slackChannelId,
+            },
+            git: {
+                repoName: git.repoName,
+                user: git.user,
+                org: git.org ?? null,
+                branch: git.branch,
+                private: git.private,
+                // NOTE: token is intentionally excluded from the stored record
+            },
+            team: {
+                users: users.map((u) => ({
+                    slackId: u.slackId,
+                    slackName: u.slackName,
+                    name: u.name,
+                    role: u.role,
+                    skills: u.skills,
+                    specializations: u.specializations,
+                    experience: u.experience,
+                    timezone: u.timezone,
+                    availability: u.availability,
+                    github: u.github,
+                    email: u.email,
+                })),
+                invited: nowInvited.map((u) => ({
+                    slackId: u.slackId,
+                    slackName: u.slackName,
+                    name: u.name,
+                    role: u.role,
+                })),
+                pending: [], // all pending have been moved to invited
+            },
+            createdAt: new Date().toISOString(),
+            inviteErrors,
+        };
+
+        // ── 5. Save to Redis cache ─────────────────────────────────────────────
+        await redis_service.set(projectId, projectRecord);
+        console.log(`[Project] ✅ Saved to Redis: ${projectId}`);
+
         res.status(201).json({
             message: "Project created successfully",
-            project: {
-                metadata,
-                git: { repoName: git.repoName, user: git.user, org: git.org, branch: git.branch },
-                team: {
-                    users: users.map((u) => ({ slackId: u.slackId, slackName: u.slackName, role: u.role })),
-                    invited: invited.map((u) => ({ slackId: u.slackId, slackName: u.slackName })),
-                    pending: pending.map((u) => ({ slackId: u.slackId, slackName: u.slackName })),
-                },
-            },
+            project: projectRecord,
+        });
+    } catch (err: any) {
+        console.error("[Project] ✘ Error creating project:", err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+/**
+ * GET /api/project/available-name?title=<project title>
+ *
+ * Slugifies the given title, lists all existing Slack channels,
+ * and returns whether the derived channel name is available.
+ * Also returns the full list of existing channel names for reference.
+ */
+router.get("/available-name", async (req, res) => {
+    const title = req.query.title as string | undefined;
+
+    if (!title || title.trim() === "") {
+        res.status(400).json({ error: "Query param 'title' is required" });
+        return;
+    }
+
+    try {
+        const channelName = slugifyTitle(title);
+        const existingNames = await fetchExistingChannelNames();
+        const available = !existingNames.has(channelName);
+
+        res.json({
+            title,
+            channelName,
+            available,
+            ...(available
+                ? {}
+                : { suggestion: `${channelName}-${Date.now().toString(36)}` }),
+            existingChannels: [...existingNames].sort(),
         });
     } catch (err: any) {
         res.status(500).json({ error: err.message });
@@ -123,6 +286,26 @@ router.get("/workspace-members", async (_req, res) => {
             }));
 
         res.json({ count: members.length, members });
+    } catch (err: any) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+/**
+ * GET /api/project/:channelId
+ * Retrieve a project from Redis cache by its Slack channel ID.
+ */
+router.get("/:channelId", async (req, res) => {
+    try {
+        const projectId = req.params.channelId;
+        const project = await redis_service.get(projectId);
+
+        if (!project) {
+            res.status(404).json({ error: "Project not found" });
+            return;
+        }
+
+        res.json({ project });
     } catch (err: any) {
         res.status(500).json({ error: err.message });
     }
