@@ -372,6 +372,39 @@ export class SlackRawSocket {
     }
 
     /**
+     * Fetch all members in a specific Slack channel.
+     * Uses conversations.members with cursor-based pagination.
+     * Returns the raw JSON string from the Slack API.
+     */
+    async getChannelMembers(channel: string, limit = 200): Promise<string> {
+        try {
+            const allMembers: string[] = [];
+            let cursor: string | undefined;
+
+            do {
+                const res = await this.http.get("/conversations.members", {
+                    params: {
+                        channel,
+                        limit,
+                        ...(cursor ? { cursor } : {}),
+                    },
+                });
+
+                if (!res.data.ok) {
+                    return JSON.stringify({ ok: false, error: res.data.error });
+                }
+
+                allMembers.push(...(res.data.members ?? []));
+                cursor = res.data.response_metadata?.next_cursor;
+            } while (cursor);
+
+            return JSON.stringify({ ok: true, members: allMembers });
+        } catch (err: any) {
+            return JSON.stringify({ ok: false, error: err?.message ?? String(err) });
+        }
+    }
+
+    /**
      * Fetch all members in the Slack workspace.
      * Uses users.list with cursor-based pagination to retrieve every member.
      * Returns the raw JSON string from the Slack API.
