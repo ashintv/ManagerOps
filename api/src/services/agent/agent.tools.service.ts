@@ -3,8 +3,9 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import type { Credentials, GitCredentials } from "../../types.js";
 import { GitHubService } from "../github/github.service.js";
-import { SlackRawSocket } from "../slack/slack.events.new.js";
+import { MilvusStore } from "./milvus.store.js";
 import type { RedisService } from "../redis/redis.service.js";
+import type { SlackRawSocket } from "../slack/slack.events.new.js";
 
 dotenv.config();
 
@@ -13,17 +14,19 @@ export class ToolService {
   private redis: RedisService;
   private githubService: GitHubService;
   private slackService: SlackRawSocket;
+  private store: MilvusStore;
 
-  constructor(redis: RedisService, githubService: GitHubService) {
+  constructor(redis: RedisService, githubService: GitHubService, slackService: SlackRawSocket) {
     this.redis = redis;
     this.githubService = githubService;
-    this.slackService = new SlackRawSocket();
+    this.slackService = slackService;
+    this.store = new MilvusStore();
   }
 
   // ─── Combined Tool Loader ─────────────────────────────────────────────────
 
   /**
-   * Returns all tools (GitHub + Slack) scoped to the given Slack channel.
+   * Returns all tools (GitHub + Slack + Search) scoped to the given Slack channel.
    * GitHub credentials are read from Redis using the channel as the key.
    * Falls back to environment variables if no credentials are stored in Redis.
    *
@@ -41,6 +44,7 @@ export class ToolService {
     return [
       ...this.getGitHubTools(cred),
       ...this.getSlackTools(channel),
+      this.getSearchDocumentsTool(channel),
     ];
   }
 
@@ -231,6 +235,38 @@ export class ToolService {
     );
 
     return [listChannelsTool, addMembersTool, readHistoryTool, sendMessageTool, createChannelTool];
+  }
+
+  // ─── Document Search Tool ─────────────────────────────────────────────────
+
+  /**
+   * Semantic search over project documents ingested for this channel.
+   *
+   * @param channel  Slack channel ID used to scope the search
+   */
+  getSearchDocumentsTool(channel: string) {
+    return tool(
+      async ({ query, topK }) => {
+        try {
+          const results = await this.store.searchDocuments(query, channel, topK);
+          if (!results.length) return "No relevant documents found.";
+          return JSON.stringify(results, null, 2);
+        } catch (err) {
+          return `Error searching documents: ${err}`;
+        }
+      },
+      {
+        name: "searchDocuments",
+        description:
+          "Search the project documents (README, specs, etc.) for this channel using semantic search. " +
+          "Use this whenever the user asks about the project, its features, architecture, or any information " +
+          "that might be in the project documentation.",
+        schema: z.object({
+          query: z.string().describe("Natural-language search query"),
+          topK: z.number().optional().default(5).describe("Number of results to return (default: 5)"),
+        }),
+      }
+    );
   }
 }
 

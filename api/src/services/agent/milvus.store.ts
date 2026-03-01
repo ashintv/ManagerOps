@@ -1,10 +1,45 @@
 import { BaseStore, type Item, type SearchItem, type Operation, type OperationResults, type GetOperation, type SearchOperation, type PutOperation, type ListNamespacesOperation } from "@langchain/langgraph-checkpoint";
 import { MilvusClient, DataType } from "@zilliz/milvus2-sdk-node";
+import { OllamaEmbeddings } from "@langchain/ollama";
+import { randomUUID } from "crypto";
 import dotenv from "dotenv";
 dotenv.config();
 
 const COLLECTION = process.env.MILVUS_COLLECTION!;
-const DIM = 4;
+
+// ─── Document collection (separate from agent store) ─────────────────────────
+const DOC_COLLECTION = `${process.env.MILVUS_COLLECTION!}_docs`;
+
+/** Embedding dimension for nomic-embed-text */
+const EMBED_DIM = 768;
+
+/** Agent store vector dim (kept at 4 — zero vectors, used for key-value store only) */
+const STORE_DIM = 4;
+
+/** Characters per chunk (≈ 500 tokens) */
+const CHUNK_SIZE = 2000;
+
+/** Overlap between consecutive chunks */
+const CHUNK_OVERLAP = 200;
+
+// ─── Embeddings client ────────────────────────────────────────────────────────
+const embeddings = new OllamaEmbeddings({
+  model: "nomic-embed-text",
+  baseUrl: process.env.OLLAMA_BASE_URL ?? "http://localhost:11434",
+});
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** Split text into overlapping chunks */
+function chunkText(text: string, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP): string[] {
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    chunks.push(text.slice(start, start + size));
+    start += size - overlap;
+  }
+  return chunks;
+}
 
 export class MilvusStore extends BaseStore {
   private client: MilvusClient;
@@ -22,6 +57,7 @@ export class MilvusStore extends BaseStore {
   }
 
   private async _init() {
+    // ── Agent key-value store collection ──────────────────────────────────────
     const { value: exists } = await this.client.hasCollection({ collection_name: COLLECTION });
     if (!exists) {
       await this.client.createCollection({
@@ -33,12 +69,46 @@ export class MilvusStore extends BaseStore {
           { name: "payload", data_type: DataType.VarChar, max_length: 65535 },
           { name: "created_at", data_type: DataType.VarChar, max_length: 64 },
           { name: "updated_at", data_type: DataType.VarChar, max_length: 64 },
-          { name: "vec", data_type: DataType.FloatVector, dim: DIM },
+          { name: "vec", data_type: DataType.FloatVector, dim: STORE_DIM },
         ],
       });
       await this.client.createIndex({ collection_name: COLLECTION, field_name: "vec", index_type: "FLAT", metric_type: "L2" });
     }
     await this.client.loadCollection({ collection_name: COLLECTION });
+
+    // ── Document vector store collection ──────────────────────────────────────
+    const { value: docExists } = await this.client.hasCollection({ collection_name: DOC_COLLECTION });
+    if (!docExists) {
+      await this.client.createCollection({
+        collection_name: DOC_COLLECTION,
+        fields: [
+          /** Unique chunk ID: <docId>/<chunkIndex> */
+          { name: "id",         data_type: DataType.VarChar, is_primary_key: true, max_length: 512 },
+          /** Parent document ID (UUID) */
+          { name: "doc_id",     data_type: DataType.VarChar, max_length: 128 },
+          /** Slack channel this document belongs to */
+          { name: "channel_id", data_type: DataType.VarChar, max_length: 128 },
+          /** Original filename / title */
+          { name: "filename",   data_type: DataType.VarChar, max_length: 512 },
+          /** Zero-based chunk index within the document */
+          { name: "chunk_idx",  data_type: DataType.Int32 },
+          /** Raw text of this chunk */
+          { name: "text",       data_type: DataType.VarChar, max_length: 65535 },
+          /** ISO-8601 ingestion timestamp */
+          { name: "ingested_at",data_type: DataType.VarChar, max_length: 64 },
+          /** Semantic embedding vector */
+          { name: "vec",        data_type: DataType.FloatVector, dim: EMBED_DIM },
+        ],
+      });
+      await this.client.createIndex({
+        collection_name: DOC_COLLECTION,
+        field_name: "vec",
+        index_type: "IVF_FLAT",
+        metric_type: "COSINE",
+        params: { nlist: 128 },
+      });
+    }
+    await this.client.loadCollection({ collection_name: DOC_COLLECTION });
   }
 
   private id(ns: string[], key: string) { return [...ns, key].join("/"); }
@@ -65,7 +135,7 @@ export class MilvusStore extends BaseStore {
     await this.client.delete({ collection_name: COLLECTION, filter: `id == "${id}"` });
     if (op.value !== null) {
       const now = new Date().toISOString();
-      await this.client.insert({ collection_name: COLLECTION, data: [{ id, ns: this.nsStr(op.namespace), item_key: op.key, payload: JSON.stringify(op.value), created_at: now, updated_at: now, vec: Array(DIM).fill(0) }] });
+      await this.client.insert({ collection_name: COLLECTION, data: [{ id, ns: this.nsStr(op.namespace), item_key: op.key, payload: JSON.stringify(op.value), created_at: now, updated_at: now, vec: Array(STORE_DIM).fill(0) }] });
     }
   }
 
@@ -84,6 +154,85 @@ export class MilvusStore extends BaseStore {
     const res = await this.client.query({ collection_name: COLLECTION, filter: `id like "%"`, output_fields: ["ns"], limit: op.limit + op.offset });
     const unique = [...new Set((res.data ?? []).map((r: any) => r.ns as string))];
     return unique.slice(op.offset, op.offset + op.limit).map((ns) => this.nsArr(ns));
+  }
+
+  // ─── Document Ingestion ────────────────────────────────────────────────────
+
+  /**
+   * Ingest a plain-text or markdown document into the vector store.
+   *
+   * @param text      Full document content (markdown / plain text)
+   * @param filename  Original filename or title (e.g. "README.md")
+   * @param channelId Slack channel ID this document is associated with
+   * @returns         The generated document ID (UUID) — store this on the frontend
+   */
+  async ingestDocument(text: string, filename: string, channelId: string): Promise<string> {
+    await this.ready;
+
+    const docId = randomUUID();
+    const ingestedAt = new Date().toISOString();
+    const chunks = chunkText(text);
+
+    console.log(`[MilvusStore] Ingesting "${filename}" → docId=${docId}, ${chunks.length} chunk(s)`);
+
+    // Embed all chunks in one batch call
+    const vectors = await embeddings.embedDocuments(chunks);
+
+    const rows = chunks.map((chunk, idx) => ({
+      id:          `${docId}/${idx}`,
+      doc_id:      docId,
+      channel_id:  channelId,
+      filename,
+      chunk_idx:   idx,
+      text:        chunk,
+      ingested_at: ingestedAt,
+      vec:         vectors[idx],
+    }));
+
+    await this.client.insert({ collection_name: DOC_COLLECTION, data: rows });
+    console.log(`[MilvusStore] ✔ Inserted ${rows.length} chunk(s) for docId=${docId}`);
+
+    return docId;
+  }
+
+  /**
+   * Semantic search over ingested documents.
+   *
+   * @param query     Natural-language query string
+   * @param channelId Optional — restrict results to a specific Slack channel
+   * @param topK      Number of results to return (default 5)
+   * @returns         Array of matching chunks with metadata
+   */
+  async searchDocuments(
+    query: string,
+    channelId?: string,
+    topK = 5
+  ): Promise<Array<{ docId: string; filename: string; chunkIdx: number; text: string; score: number }>> {
+    await this.ready;
+
+    const queryVecs = await embeddings.embedDocuments([query]);
+    const queryVec = queryVecs[0];
+    if (!queryVec) throw new Error("[MilvusStore] Failed to embed query");
+
+    const filter = channelId ? `channel_id == "${channelId}"` : undefined;
+
+    const res = await this.client.search({
+      collection_name: DOC_COLLECTION,
+      data: [queryVec],
+      anns_field: "vec",
+      params: { nprobe: 16 },
+      limit: topK,
+      output_fields: ["doc_id", "filename", "chunk_idx", "text"],
+      ...(filter ? { filter } : {}),
+    });
+
+    return (res.results ?? []).map((r: any) => ({
+      docId:    r.doc_id,
+      filename: r.filename,
+      chunkIdx: r.chunk_idx,
+      text:     r.text,
+      score:    r.score,
+    }));
   }
 }
 
