@@ -370,6 +370,38 @@ export class SlackRawSocket {
             return `Error adding members to channel: ${err?.message ?? err}`;
         }
     }
+
+    /**
+     * Fetch all members in the Slack workspace.
+     * Uses users.list with cursor-based pagination to retrieve every member.
+     * Returns the raw JSON string from the Slack API.
+     */
+    async getWorkspaceMembers(limit = 200): Promise<string> {
+        try {
+            const allMembers: any[] = [];
+            let cursor: string | undefined;
+
+            do {
+                const res = await this.http.get("/users.list", {
+                    params: {
+                        limit,
+                        ...(cursor ? { cursor } : {}),
+                    },
+                });
+
+                if (!res.data.ok) {
+                    return JSON.stringify({ ok: false, error: res.data.error });
+                }
+
+                allMembers.push(...(res.data.members ?? []));
+                cursor = res.data.response_metadata?.next_cursor;
+            } while (cursor);
+
+            return JSON.stringify({ ok: true, members: allMembers });
+        } catch (err: any) {
+            return JSON.stringify({ ok: false, error: err?.message ?? String(err) });
+        }
+    }
 }
 
 // Made with Bob
