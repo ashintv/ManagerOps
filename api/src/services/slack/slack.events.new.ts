@@ -370,6 +370,27 @@ export class SlackRawSocket {
             return `Error adding members to channel: ${err?.message ?? err}`;
         }
     }
+    async listMembersInChannel(channel: string): Promise<string> {
+        try {
+            const res = await this.http.get("/conversations.members", {
+                params: { channel },
+            });
+            if (!res.data.ok) return `Slack error: ${res.data.error}`;
+            return JSON.stringify(res.data);
+        } catch (err: any) {
+            return `Error listing members in channel: ${err?.message ?? err}`;
+        }
+    }
+
+    async listMembersInWorkspace(): Promise<string> {
+        try {
+            const res = await this.http.get("/users.list");
+            if (!res.data.ok) return `Slack error: ${res.data.error}`;
+            return JSON.stringify(res.data);
+        } catch (err: any) {
+            return `Error listing members in workspace: ${err?.message ?? err}`;
+        }
+    }
 }
 
 // Made with Bob

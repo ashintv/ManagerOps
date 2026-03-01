@@ -1,13 +1,6 @@
 import { createClient, type RedisClientType } from "redis";
 
-/**
- * RedisService
- *
- * Provides three capabilities:
- *  - Cache   : get / set / del with optional TTL
- *  - Pub/Sub : publish messages and subscribe to channels
- *  - Queue   : enqueue (RPUSH) and dequeue (BLPOP) jobs
- */
+
 export class RedisService {
     private client: RedisClientType;
     private subscriber: RedisClientType; // dedicated connection for subscriptions
