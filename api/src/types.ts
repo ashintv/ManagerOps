@@ -1,3 +1,22 @@
+/** A single team member stored inside a project record in Redis */
+export interface ProjectMember {
+    slackId: string;
+    slackName: string;
+    name?: string;
+    role?: string;
+    skills: string[];
+    specializations: string[];
+    experience?: {
+        years?: number;
+        level?: "junior" | "mid" | "senior" | "lead" | "principal";
+        summary?: string;
+    };
+    timezone?: string;
+    availability?: "full-time" | "part-time" | "contract" | "unavailable";
+    github?: string;
+    email?: string;
+}
+
 export interface Credentials {
     token: string;
     repo: string;

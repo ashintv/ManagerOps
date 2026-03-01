@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import type { Credentials, GitCredentials } from "../../types.js";
+import type { Credentials, GitCredentials, ProjectMember } from "../../types.js";
 import { GitHubService } from "../github/github.service.js";
 import { MilvusStore } from "./milvus.store.js";
 import type { RedisService } from "../redis/redis.service.js";
@@ -47,6 +47,7 @@ export class ToolService {
       ...this.getGitHubTools(cred),
       ...this.getSlackTools(channel),
       this.getSearchDocumentsTool(channel),
+      this.getListProjectMembersTool(channel),
     ];
   }
 
@@ -237,6 +238,49 @@ export class ToolService {
     );
 
     return [listChannelsTool, addMembersTool, readHistoryTool, sendMessageTool, createChannelTool];
+  }
+
+  // ─── Project Members Tool ─────────────────────────────────────────────────
+
+  /**
+   * Returns a tool that reads the project record from Redis and returns the
+   * team.users array for the given channel.
+   *
+   * Redis key: project:<channelId>  (written by project.route.ts on project creation)
+   */
+  getListProjectMembersTool(channel: string) {
+    return tool(
+      async () => {
+        try {
+          const project = await this.redis.get<{
+            team?: { users?: ProjectMember[] };
+          }>(`project:${channel}`);
+
+          if (!project) {
+            return `No project found for channel ${channel}. Has a project been created yet?`;
+          }
+
+          const members: ProjectMember[] = project.team?.users ?? [];
+
+          if (!members.length) {
+            return `Project found but no team members are registered for channel ${channel}.`;
+          }
+
+          return JSON.stringify(members, null, 2);
+        } catch (err) {
+          return `Error loading project members: ${err}`;
+        }
+      },
+      {
+        name: "listProjectMembers",
+        description:
+          `List all team members for the project in Slack channel ${channel}. ` +
+          "Returns each member's Slack user ID, name, role, skills, specializations, " +
+          "experience level, availability, timezone, and GitHub handle. " +
+          "Use this before assigning any task to pick the best-suited team member.",
+        schema: z.object({}),
+      }
+    );
   }
 
   // ─── Document Search Tool ─────────────────────────────────────────────────
