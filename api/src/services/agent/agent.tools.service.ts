@@ -1,84 +1,237 @@
-import type { GitCredentials } from "../../types.js";
+import dotenv from "dotenv";
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import type { Credentials, GitCredentials } from "../../types.js";
 import { GitHubService } from "../github/github.service.js";
+import { SlackRawSocket } from "../slack/slack.events.new.js";
 import type { RedisService } from "../redis/redis.service.js";
 
-// const githubService = new GitHubService();
-
-// export const listPRsTool = {
-//   name: "listPullRequests",
-//   description: "List all pull requests for the repository. Expects: state (open/closed/all)",
-//   func: async (input: string) => {
-
-//     const state = input.toLowerCase();
-//     const prs = await githubService.listPullRequests(state as "open" | "closed" | "all");
-//     return JSON.stringify(prs, null, 2);
-//   },
-// };
-
-// export const createIssueTool = {
-//   name: "createIssue",
-//   description: "Create a GitHub issue. Expects: {title: string, body: string} as JSON string",
-//   func: async (input: string) => {
-//     try {
-//       const { title, body } = JSON.parse(input);
-//       const issue = await githubService.createIssue(title, body);
-//       return JSON.stringify(issue, null, 2);
-//     } catch (err) {
-//       return `Error parsing input for createIssue: ${err}`;
-//     }
-//   },
-// };
-
-
+dotenv.config();
 
 export class ToolService {
 
+  private redis: RedisService;
   private githubService: GitHubService;
+  private slackService: SlackRawSocket;
 
-  constructor(githubService: GitHubService) {
-
+  constructor(redis: RedisService, githubService: GitHubService) {
+    this.redis = redis;
     this.githubService = githubService;
+    this.slackService = new SlackRawSocket();
   }
 
+  // ─── Combined Tool Loader ─────────────────────────────────────────────────
 
-  LoadTools(cred: GitCredentials) {
+  /**
+   * Returns all tools (GitHub + Slack) scoped to the given Slack channel.
+   * GitHub credentials are read from Redis using the channel as the key.
+   * Falls back to environment variables if no credentials are stored in Redis.
+   *
+   * @param channel  Slack channel ID (e.g. "C0AHB41FU79")
+   */
+  async LoadTools(channel: string) {
+    const stored = await this.redis.get<GitCredentials>(channel);
 
+    const cred: Credentials = {
+      token: stored?.token ?? process.env.GITHUB_TOKEN ?? "",
+      owner: stored?.owner ?? process.env.GITHUB_OWNER ?? "",
+      repo:  stored?.repo  ?? process.env.GITHUB_REPO  ?? "",
+    };
 
-    const createIssueTool = {
-      name: "createIssue",
-      description: "Create a GitHub issue. Expects: {title: string, body: string} as JSON string",
-      func: async (input: string) => {
+    return [
+      ...this.getGitHubTools(cred),
+      ...this.getSlackTools(channel),
+    ];
+  }
+
+  // ─── GitHub Tools ────────────────────────────────────────────────────────────
+
+  getGitHubTools(cred: Credentials) {
+
+    const createIssueTool = tool(
+      async ({ title, body }) => {
         try {
-          const { title, body } = JSON.parse(input);
           const issue = await this.githubService.createIssue(cred, title, body);
           return JSON.stringify(issue, null, 2);
         } catch (err) {
-          return `Error parsing input for createIssue: ${err}`;
+          return `Error in createIssue: ${err}`;
         }
       },
-    }
+      {
+        name: "createIssue",
+        description: "Create a GitHub issue.",
+        schema: z.object({
+          title: z.string().describe("Issue title"),
+          body: z.string().describe("Issue body / description"),
+        }),
+      }
+    );
 
-    const listPRsTool = {
-      name: "listPullRequests",
-      description: "List all pull requests for the repository. Expects: state (open/closed/all)",
-      func: async (input: string) => {
-        const state = input.toLowerCase();
-        const prs = await this.githubService.listPullRequests(cred, state as "open" | "closed" | "all");
-        return JSON.stringify(prs, null, 2);
+    const listPRsTool = tool(
+      async ({ state }) => {
+        try {
+          const prs = await this.githubService.listPullRequests(cred, state);
+          return JSON.stringify(prs, null, 2);
+        } catch (err) {
+          return `Error in listPullRequests: ${err}`;
+        }
       },
-    };
+      {
+        name: "listPullRequests",
+        description: "List pull requests for the repository.",
+        schema: z.object({
+          state: z.enum(["open", "closed", "all"]).default("open").describe('PR state filter: "open" | "closed" | "all"'),
+        }),
+      }
+    );
 
+    const listIssuesTool = tool(
+      async ({ state }) => {
+        try {
+          const issues = await this.githubService.listIssues(cred, state);
+          return JSON.stringify(issues, null, 2);
+        } catch (err) {
+          return `Error in listIssues: ${err}`;
+        }
+      },
+      {
+        name: "listIssues",
+        description: "List GitHub issues.",
+        schema: z.object({
+          state: z.enum(["open", "closed", "all"]).default("open").describe('Issue state filter: "open" | "closed" | "all"'),
+        }),
+      }
+    );
 
-    //add. more tools here
+    const listCommitsTool = tool(
+      async ({ branch }) => {
+        try {
+          const commits = await this.githubService.listCommits(cred, branch);
+          return JSON.stringify(commits, null, 2);
+        } catch (err) {
+          return `Error in listCommits: ${err}`;
+        }
+      },
+      {
+        name: "listCommits",
+        description: "List recent commits for a branch.",
+        schema: z.object({
+          branch: z.string().default("main").describe("Branch name (default: main)"),
+        }),
+      }
+    );
 
+    const getRepoInfoTool = tool(
+      async () => {
+        try {
+          const info = await this.githubService.getRepoInfo(cred);
+          return JSON.stringify(info, null, 2);
+        } catch (err) {
+          return `Error in getRepoInfo: ${err}`;
+        }
+      },
+      {
+        name: "getRepoInfo",
+        description: "Get repository metadata (stars, forks, description, etc.). No input required.",
+        schema: z.object({}),
+      }
+    );
 
-
-
-
-
-
-    return [createIssueTool, listPRsTool]
+    return [createIssueTool, listPRsTool, listIssuesTool, listCommitsTool, getRepoInfoTool];
   }
 
+  // ─── Slack Tools ─────────────────────────────────────────────────────────────
 
+  /**
+   * Returns a set of Slack tools pre-scoped to a specific channel.
+   *
+   * @param channel  Slack channel ID (e.g. "C0AHB41FU79")
+   */
+  getSlackTools(channel: string) {
+
+    const listChannelsTool = tool(
+      async () => {
+        return await this.slackService.listChannels();
+      },
+      {
+        name: "slack_listChannels",
+        description: "List all Slack channels the bot has access to. No input required.",
+        schema: z.object({}),
+      }
+    );
+
+    const addMembersTool = tool(
+      async ({ users }) => {
+        try {
+          return await this.slackService.addMembersToChannel(channel, users);
+        } catch (err) {
+          return `Error in slack_addMembers: ${err}`;
+        }
+      },
+      {
+        name: "slack_addMembers",
+        description: `Invite one or more users to Slack channel ${channel}.`,
+        schema: z.object({
+          users: z.array(z.string()).describe('Array of Slack user IDs to invite, e.g. ["U123", "U456"]'),
+        }),
+      }
+    );
+
+    const readHistoryTool = tool(
+      async ({ limit }) => {
+        try {
+          return await this.slackService.getChannelHistory(channel, limit);
+        } catch (err) {
+          return `Error in slack_readHistory: ${err}`;
+        }
+      },
+      {
+        name: "slack_readHistory",
+        description: `Read recent message history from Slack channel ${channel}.`,
+        schema: z.object({
+          limit: z.number().optional().default(20).describe("Number of messages to fetch (default: 20)"),
+        }),
+      }
+    );
+
+    const sendMessageTool = tool(
+      async ({ text, threadTs }) => {
+        try {
+          return await this.slackService.sendMessage(channel, text, threadTs);
+        } catch (err) {
+          return `Error in slack_sendMessage: ${err}`;
+        }
+      },
+      {
+        name: "slack_sendMessage",
+        description: `Send a message to Slack channel ${channel}. Use threadTs to reply in a thread.`,
+        schema: z.object({
+          text: z.string().describe("Message text to send"),
+          threadTs: z.string().optional().describe("Thread timestamp to reply in a thread"),
+        }),
+      }
+    );
+
+    const createChannelTool = tool(
+      async ({ name, is_private }) => {
+        try {
+          return await this.slackService.createChannel(name, is_private ?? false);
+        } catch (err) {
+          return `Error in slack_createChannel: ${err}`;
+        }
+      },
+      {
+        name: "slack_createChannel",
+        description: "Create a new Slack channel.",
+        schema: z.object({
+          name: z.string().describe("Channel name (lowercase, no spaces)"),
+          is_private: z.boolean().optional().default(false).describe("Whether the channel should be private"),
+        }),
+      }
+    );
+
+    return [listChannelsTool, addMembersTool, readHistoryTool, sendMessageTool, createChannelTool];
+  }
 }
+
+// Made with Bob

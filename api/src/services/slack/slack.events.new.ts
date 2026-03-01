@@ -1,9 +1,6 @@
 import WebSocket from "ws";
 import axios, { type AxiosInstance } from "axios";
 import dotenv from "dotenv";
-import type { RedisService } from "../redis/redis.service.js";
-import { CHANNELS } from "../../config/channels.config.js";
-import type { SlackQueueMessage } from "../../types.js";
 dotenv.config();
 
 /**
@@ -22,7 +19,6 @@ export class SlackRawSocket {
     private ws: WebSocket | null = null;
     private appToken: string;
     private http: AxiosInstance;
-    private redis: RedisService;
 
     // Reconnect state
     private reconnectDelay = 1_000;   // starts at 1s, doubles each attempt
@@ -35,12 +31,11 @@ export class SlackRawSocket {
     private seenQueue: string[] = [];
     private readonly MAX_SEEN = 500;
 
-    constructor(redis: RedisService) {
+    constructor() {
         if (!process.env.SLACK_APP_TOKEN) throw new Error("SLACK_APP_TOKEN not set");
         if (!process.env.SLACK_BOT_TOKEN) throw new Error("SLACK_BOT_TOKEN not set");
 
         this.appToken = process.env.SLACK_APP_TOKEN;
-        this.redis = redis;
 
         this.http = axios.create({
             baseURL: "https://slack.com/api/",
@@ -150,7 +145,7 @@ export class SlackRawSocket {
                 await this.ack(envelope_id);
 
                 // Process asynchronously — errors won't affect the ACK
-                this.processEvent(envelope_id, payload).catch((err) =>
+                this.processEvent(payload).catch((err) =>
                     console.error("[Slack] ✘ processEvent error:", err)
                 );
                 break;
@@ -195,10 +190,10 @@ export class SlackRawSocket {
     // ─── Event Processing ──────────────────────────────────────────────────────
 
     /** Route a Slack event payload to the correct handler */
-    private async processEvent(envelopeId: string, payload: any) {
+    private async processEvent(payload: any) {
         const eventType = payload?.type ?? "unknown";
-        const innerEvent: Record<string, any> = payload?.event ?? payload;
-        const innerType: string = innerEvent?.type ?? eventType;
+        const innerEvent = payload?.event ?? payload;
+        const innerType = innerEvent?.type ?? eventType;
 
         console.log(`[Slack] 🔥 Event type: ${eventType} | inner: ${innerType}`);
         console.log(`[Slack] 📦 Payload:`, JSON.stringify(innerEvent, null, 2));
@@ -214,25 +209,6 @@ export class SlackRawSocket {
                 const channel: string = innerEvent.channel ?? "";
                 const channelType: string = innerEvent.channel_type ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
-                const ts: string = innerEvent.ts ?? "";
-                const teamId: string = payload?.team_id ?? innerEvent.team ?? "";
-
-                // Enqueue with full metadata
-                const msgJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: user,
-                    channelId: channel,
-                    channelType,
-                    text,
-                    ts,
-                    threadTs,
-                    teamId,
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, msgJob);
-                console.log(`[Slack] 📥 Enqueued message from ${user} in ${channel} [${channelType}]`);
 
                 if (channelType === "im") {
                     // ── Direct Message ─────────────────────────────────────────
@@ -251,28 +227,9 @@ export class SlackRawSocket {
                 const rawText: string = innerEvent.text ?? "";
                 const channel: string = innerEvent.channel ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
-                const ts: string = innerEvent.ts ?? "";
-                const teamId: string = payload?.team_id ?? innerEvent.team ?? "";
 
                 // Strip the mention tag (e.g. <@U0AHVQFG90C>)
                 const text = rawText.replace(/<@[A-Z0-9]+>/g, "").trim();
-
-                // Enqueue with full metadata
-                const mentionJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: user,
-                    channelId: channel,
-                    channelType: "channel",
-                    text,
-                    ts,
-                    threadTs,
-                    teamId,
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, mentionJob);
-                console.log(`[Slack] 📥 Enqueued mention from ${user} in ${channel}`);
 
                 console.log(`[Slack] 🤖 Mention from ${user} in ${channel}: ${text}`);
                 await this.replyToMessage(channel, text, user, threadTs);
@@ -280,80 +237,25 @@ export class SlackRawSocket {
             }
 
             // ── Member joined / left ───────────────────────────────────────────
-            case "member_joined_channel": {
-                const joinJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: innerEvent.user ?? "",
-                    channelId: innerEvent.channel ?? "",
-                    channelType: innerEvent.channel_type ?? "channel",
-                    text: "",
-                    ts: innerEvent.event_ts ?? new Date().toISOString(),
-                    teamId: payload?.team_id ?? innerEvent.team ?? "",
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, joinJob);
+            case "member_joined_channel":
                 console.log(`[Slack] 👤 User ${innerEvent.user} joined ${innerEvent.channel}`);
                 break;
-            }
 
-            case "member_left_channel": {
-                const leaveJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: innerEvent.user ?? "",
-                    channelId: innerEvent.channel ?? "",
-                    channelType: innerEvent.channel_type ?? "channel",
-                    text: "",
-                    ts: innerEvent.event_ts ?? new Date().toISOString(),
-                    teamId: payload?.team_id ?? innerEvent.team ?? "",
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, leaveJob);
+            case "member_left_channel":
                 console.log(`[Slack] 👤 User ${innerEvent.user} left ${innerEvent.channel}`);
                 break;
-            }
 
             // ── Channel created ────────────────────────────────────────────────
             case "channel_created": {
                 const ch = innerEvent.channel;
-                const channelCreatedJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: ch?.creator ?? "",
-                    channelId: ch?.id ?? "",
-                    channelType: "channel",
-                    text: `Channel created: ${ch?.name}`,
-                    ts: String(ch?.created ?? Date.now()),
-                    teamId: payload?.team_id ?? "",
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, channelCreatedJob);
                 console.log(`[Slack] 📢 Channel created: ${ch?.name} (${ch?.id})`);
                 break;
             }
 
             // ── App Home opened ────────────────────────────────────────────────
-            case "app_home_opened": {
-                const homeJob: SlackQueueMessage = {
-                    envelopeId,
-                    eventType: innerType,
-                    userId: innerEvent.user ?? "",
-                    channelId: innerEvent.channel ?? "",
-                    channelType: "im",
-                    text: "",
-                    ts: innerEvent.event_ts ?? new Date().toISOString(),
-                    teamId: payload?.team_id ?? "",
-                    enqueuedAt: new Date().toISOString(),
-                    raw: innerEvent,
-                };
-                await this.redis.enqueue(CHANNELS.SLACK_QUEUE, homeJob);
+            case "app_home_opened":
                 console.log(`[Slack] 🏠 App Home opened by ${innerEvent.user}`);
                 break;
-            }
 
             default:
                 console.log(`[Slack] ℹ️  Unhandled inner event type: ${innerType}`);
@@ -467,156 +369,6 @@ export class SlackRawSocket {
         } catch (err: any) {
             return `Error adding members to channel: ${err?.message ?? err}`;
         }
-    }
-    async listMembersInChannel(channel: string): Promise<string> {
-        try {
-            const res = await this.http.get("/conversations.members", {
-                params: { channel },
-            });
-            if (!res.data.ok) return `Slack error: ${res.data.error}`;
-            return JSON.stringify(res.data);
-        } catch (err: any) {
-            return `Error listing members in channel: ${err?.message ?? err}`;
-        }
-    }
-
-    async listMembersInWorkspace(): Promise<string> {
-        try {
-            const res = await this.http.get("/users.list");
-            if (!res.data.ok) return `Slack error: ${res.data.error}`;
-            return JSON.stringify(res.data);
-        } catch (err: any) {
-            return `Error listing members in workspace: ${err?.message ?? err}`;
-        }
-    }
-
-
-
-    getSlackTools(channel: string) {
-        return [
-            {
-                name: "list_members_in_channel",
-                description: "List all members in a Slack channel",
-                input_schema: {
-                    type: "object",
-                    properties: {},
-                    required: [],
-                },
-                handler: () => this.listMembersInChannel(channel),
-            },
-            {
-                name: "add_members_to_channel",
-                description: "Add members to a Slack channel",
-                input_schema: {
-                    type: "object",
-                    properties: {
-                        users: {
-                            type: "array",
-                            items: { type: "string" },
-                            description: "List of user IDs to add to the channel",
-                        },
-                    },
-                    required: ["users"],
-                },
-                handler: ({ users }: { users: string[] }) =>
-                    this.addMembersToChannel(channel, users),
-            },
-            {
-                name: "read_channel_history",
-                description: "Read message history from a Slack channel with cursor-based pagination",
-                input_schema: {
-                    type: "object",
-                    properties: {
-                        limit: {
-                            type: "number",
-                            description: "Number of messages to fetch (default 20)",
-                        },
-                        cursor: {
-                            type: "string",
-                            description: "Pagination cursor for next page of results",
-                        },
-                    },
-                    required: [],
-                },
-                handler: async ({ limit = 20, cursor }: { limit?: number; cursor?: string }) => {
-                    try {
-                        const res = await this.http.get("/conversations.history", {
-                            params: { channel, limit, ...(cursor ? { cursor } : {}) },
-                        });
-                        if (!res.data.ok) return `Slack error: ${res.data.error}`;
-                        return JSON.stringify(res.data);
-                    } catch (err: any) {
-                        return `Error fetching channel history: ${err?.message ?? err}`;
-                    }
-                },
-            },
-            {
-                name: "search_messages",
-                description: "Search messages in Slack",
-                input_schema: {
-                    type: "object",
-                    properties: {
-                        query: {
-                            type: "string",
-                            description: "Search query string",
-                        },
-                        cursor: {
-                            type: "string",
-                            description: "Pagination cursor for next page of results",
-                        },
-                        limit: {
-                            type: "number",
-                            description: "Number of results to return (default 20)",
-                        },
-                    },
-                    required: ["query"],
-                },
-                handler: async ({
-                    query,
-                    cursor,
-                    limit = 20,
-                }: {
-                    query: string;
-                    cursor?: string;
-                    limit?: number;
-                }) => {
-                    try {
-                        const res = await this.http.get("/search.messages", {
-                            params: {
-                                query: `in:#${channel} ${query}`,
-                                count: limit,
-                                ...(cursor ? { cursor } : {}),
-                            },
-                        });
-                        if (!res.data.ok) return `Slack error: ${res.data.error}`;
-                        return JSON.stringify(res.data);
-                    } catch (err: any) {
-                        return `Error searching messages: ${err?.message ?? err}`;
-                    }
-                },
-            },
-            {
-                name: "send_message",
-                description: "Send a message to the Slack channel",
-                input_schema: {
-                    type: "object",
-                    properties: {
-                        text: {
-                            type: "string",
-                            description: "Message text to send",
-                        },
-                        thread_ts: {
-                            type: "string",
-                            description: "Thread timestamp to reply in a thread",
-                        },
-                    },
-                    required: ["text"],
-                },
-                handler: ({ text, thread_ts }: { text: string; thread_ts?: string }) =>
-                    this.sendMessage(channel, text, thread_ts),
-            },
-        ];
-
     }
 }
 

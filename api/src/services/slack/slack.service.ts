@@ -27,7 +27,7 @@ export class Slack {
         this.redis = redis;
     }
 
-    // ─── Channels ─────────────────────────────────────────────────────────────
+    // ─── Channels ────────────────────────────────────────────────────────────
 
     async createChannel(name: string, is_private: boolean): Promise<string> {
         try {

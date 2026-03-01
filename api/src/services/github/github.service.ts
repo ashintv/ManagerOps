@@ -1,6 +1,6 @@
 import axios from "axios";
 import dotenv from "dotenv";
-import type { Credentials, GitCredentials } from "../../types.js";
+import type { Credentials } from "../../types.js";
 
 dotenv.config();
 
@@ -16,7 +16,7 @@ export class GitHubService {
 
     // ─── Pull Requests ────────────────────────────────────────────────────────
 
-    async listPullRequests(credentials:GitCredentials, state: "open" | "closed" | "all" = "open"): Promise<any[]> {
+    async listPullRequests(credentials: Credentials, state: "open" | "closed" | "all" = "open"): Promise<any[]> {
         const { token, repo, owner } = credentials;
         const response = await axios.get(
             `https://api.github.com/repos/${owner}/${repo}/pulls?state=${state}`,
@@ -27,7 +27,7 @@ export class GitHubService {
 
     // ─── Issues ───────────────────────────────────────────────────────────────
 
-    async createIssue(credentials: GitCredentials, title: string, body: string): Promise<any> {
+    async createIssue(credentials: Credentials, title: string, body: string): Promise<any> {
         const { token, repo, owner } = credentials;
         const response = await axios.post(
             `https://api.github.com/repos/${owner}/${repo}/issues`,
@@ -37,7 +37,7 @@ export class GitHubService {
         return response.data;
     }
 
-    async listIssues(credentials: GitCredentials, state: "open" | "closed" | "all" = "open"): Promise<any[]> {
+    async listIssues(credentials: Credentials, state: "open" | "closed" | "all" = "open"): Promise<any[]> {
         const { token, repo, owner } = credentials;
         const response = await axios.get(
             `https://api.github.com/repos/${owner}/${repo}/issues?state=${state}`,
@@ -48,7 +48,7 @@ export class GitHubService {
 
     // ─── Commits ──────────────────────────────────────────────────────────────
 
-    async listCommits(credentials: GitCredentials, branch = "main"): Promise<any[]> {
+    async listCommits(credentials: Credentials, branch = "main"): Promise<any[]> {
         const { token, repo, owner } = credentials;
         const response = await axios.get(
             `https://api.github.com/repos/${owner}/${repo}/commits?sha=${branch}`,
@@ -59,7 +59,7 @@ export class GitHubService {
 
     // ─── Repo Info ────────────────────────────────────────────────────────────
 
-    async getRepoInfo(credentials: GitCredentials): Promise<any> {
+    async getRepoInfo(credentials: Credentials): Promise<any> {
         const { token, repo, owner } = credentials;
         const response = await axios.get(
             `https://api.github.com/repos/${owner}/${repo}`,
@@ -69,3 +69,4 @@ export class GitHubService {
     }
 }
 
+// Made with Bob
