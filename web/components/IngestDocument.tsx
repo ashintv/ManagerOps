@@ -2,19 +2,23 @@
 
 import { useState, useRef } from "react";
 import { agentApi, type IngestResponse } from "../lib/api";
+import ChannelSelect from "./ChannelSelect";
 
 export default function IngestDocument() {
   const [channelId, setChannelId] = useState("");
+  const [channelName, setChannelName] = useState("");
   const [filename, setFilename] = useState("");
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<IngestResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  /** Read a dropped / selected file into the textarea */
   const handleFile = (file: File) => {
     setFilename(file.name);
+    setResult(null);
+    setError(null);
     const reader = new FileReader();
     reader.onload = (e) => setContent((e.target?.result as string) ?? "");
     reader.readAsText(file);
@@ -22,6 +26,7 @@ export default function IngestDocument() {
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    setDragging(false);
     const file = e.dataTransfer.files[0];
     if (file) handleFile(file);
   };
@@ -49,68 +54,101 @@ export default function IngestDocument() {
     }
   };
 
+  const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
+  const charCount = content.length;
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {/* Channel ID */}
-      <div>
-        <label className="block text-xs font-medium text-zinc-300 mb-1">
-          Slack Channel ID *
-        </label>
-        <input
-          value={channelId}
-          onChange={(e) => setChannelId(e.target.value)}
-          placeholder="C0AHB41FU79"
-          required
-          className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
-        />
-        <p className="mt-1 text-xs text-zinc-500">
-          The document will be scoped to this channel in Milvus.
-        </p>
-      </div>
+    <form onSubmit={handleSubmit} className="space-y-6">
+
+      {/* Channel selector */}
+      <ChannelSelect
+        label="Target Channel"
+        required
+        value={channelId}
+        onChange={(id, name) => { setChannelId(id); setChannelName(name); setResult(null); }}
+        hint="The document will be scoped to this channel in Milvus."
+      />
 
       {/* File drop zone */}
-      <div
-        onDrop={handleDrop}
-        onDragOver={(e) => e.preventDefault()}
-        onClick={() => fileRef.current?.click()}
-        className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-600 bg-zinc-800/40 py-8 text-center transition-colors hover:border-indigo-500 hover:bg-zinc-800/70"
-      >
-        <input ref={fileRef} type="file" accept=".md,.txt,.rst,.json,.yaml,.yml" className="hidden" onChange={handleFileInput} />
-        <p className="text-sm text-zinc-400">
-          {filename ? (
-            <span className="font-medium text-indigo-300">📄 {filename}</span>
+      <div>
+        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+          Document File <span className="text-zinc-500 font-normal">(optional — or paste below)</span>
+        </label>
+        <div
+          onDrop={handleDrop}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onClick={() => fileRef.current?.click()}
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed py-8 text-center transition-all ${
+            dragging
+              ? "border-indigo-400 bg-indigo-950/40 scale-[1.01]"
+              : content
+              ? "border-emerald-700 bg-emerald-950/20 hover:border-emerald-500"
+              : "border-zinc-700 bg-zinc-800/30 hover:border-indigo-500 hover:bg-zinc-800/50"
+          }`}
+        >
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".md,.txt,.rst,.json,.yaml,.yml,.ts,.js,.py,.go,.java,.cs,.cpp,.c,.html,.css"
+            className="hidden"
+            onChange={handleFileInput}
+          />
+          {content ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-emerald-300">✓ {filename || "File loaded"}</p>
+              <p className="text-xs text-zinc-500">{charCount.toLocaleString()} chars · {wordCount.toLocaleString()} words</p>
+              <p className="text-xs text-zinc-600">Click to replace</p>
+            </div>
           ) : (
-            <>Drop a file here or <span className="text-indigo-400 underline">browse</span></>
+            <div className="space-y-1">
+              <div className="text-3xl mb-2">📄</div>
+              <p className="text-sm text-zinc-300">
+                Drop a file here or{" "}
+                <span className="text-indigo-400 underline underline-offset-2">browse</span>
+              </p>
+              <p className="text-xs text-zinc-600">.md · .txt · .rst · .json · .yaml · .ts · .js · .py · …</p>
+            </div>
           )}
-        </p>
-        <p className="mt-1 text-xs text-zinc-600">.md · .txt · .rst · .json · .yaml</p>
+        </div>
       </div>
 
-      {/* Filename override */}
+      {/* Filename */}
       <div>
-        <label className="block text-xs font-medium text-zinc-300 mb-1">Filename *</label>
-        <input
-          value={filename}
-          onChange={(e) => setFilename(e.target.value)}
-          placeholder="README.md"
-          required
-          className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
-        />
+        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+          Filename <span className="text-red-400">*</span>
+        </label>
+        <div className="relative">
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-xs">📎</span>
+          <input
+            value={filename}
+            onChange={(e) => setFilename(e.target.value)}
+            placeholder="README.md"
+            required
+            className="w-full rounded-lg border border-zinc-600 bg-zinc-900 pl-8 pr-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 transition-colors"
+          />
+        </div>
       </div>
 
       {/* Content textarea */}
       <div>
-        <label className="block text-xs font-medium text-zinc-300 mb-1">
-          Content *{" "}
-          <span className="text-zinc-500 font-normal">({content.length.toLocaleString()} chars)</span>
-        </label>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-xs font-medium text-zinc-300">
+            Content <span className="text-red-400">*</span>
+          </label>
+          {content && (
+            <span className="text-xs text-zinc-500">
+              {charCount.toLocaleString()} chars · {wordCount.toLocaleString()} words
+            </span>
+          )}
+        </div>
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          rows={10}
+          rows={12}
           required
           placeholder="Paste your document content here, or drop a file above…"
-          className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none resize-y font-mono"
+          className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 resize-y font-mono leading-relaxed transition-colors"
         />
       </div>
 
@@ -118,27 +156,47 @@ export default function IngestDocument() {
       <button
         type="submit"
         disabled={loading || !channelId.trim() || !filename.trim() || !content.trim()}
-        className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+        className="group relative w-full overflow-hidden rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.99]"
       >
-        {loading ? "Ingesting…" : "Ingest Document"}
+        {loading ? (
+          <span className="flex items-center justify-center gap-2">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+            Ingesting…
+          </span>
+        ) : (
+          <span className="flex items-center justify-center gap-2">
+            <span>⬆</span>
+            Ingest into{channelName ? ` #${channelName}` : " channel"}
+          </span>
+        )}
       </button>
 
-      {/* Result */}
+      {/* Success */}
       {result && (
-        <div className="rounded-xl border border-emerald-700 bg-emerald-900/30 p-4 text-sm text-emerald-300">
-          <p className="font-semibold">✓ {result.message}</p>
-          <p className="mt-1 text-xs opacity-75">
-            Doc ID: <span className="font-mono">{result.docId}</span>
-          </p>
-          <p className="text-xs opacity-75">
-            File: {result.filename} → channel {result.channelId}
-          </p>
+        <div className="rounded-xl border border-emerald-700/60 bg-emerald-950/40 p-4 space-y-2">
+          <div className="flex items-center gap-2">
+            <span className="text-emerald-400 text-lg">✓</span>
+            <p className="text-sm font-semibold text-emerald-300">{result.message}</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-lg bg-zinc-900/60 px-3 py-2">
+              <p className="text-zinc-500 mb-0.5">Doc ID</p>
+              <p className="font-mono text-zinc-300 truncate">{result.docId}</p>
+            </div>
+            <div className="rounded-lg bg-zinc-900/60 px-3 py-2">
+              <p className="text-zinc-500 mb-0.5">Channel</p>
+              <p className="font-mono text-zinc-300">#{channelName || result.channelId}</p>
+            </div>
+          </div>
+          <p className="text-xs text-zinc-500">File: {result.filename}</p>
         </div>
       )}
 
+      {/* Error */}
       {error && (
-        <div className="rounded-xl border border-red-700 bg-red-900/30 p-4 text-sm text-red-300">
-          ✗ {error}
+        <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-4 flex items-start gap-3">
+          <span className="text-red-400 text-lg flex-shrink-0">✗</span>
+          <p className="text-sm text-red-300">{error}</p>
         </div>
       )}
     </form>

@@ -4,6 +4,30 @@ import { slack_service } from "../index.js";
 const router = Router();
 
 /**
+ * GET /api/slack/channels
+ * Returns all channels the bot has access to.
+ */
+router.get("/channels", async (_req: Request, res: Response) => {
+    try {
+        const result = await slack_service.listChannels();
+        const parsed = JSON.parse(result);
+        if (!parsed.ok) {
+            return res.status(502).json({ error: parsed.error ?? "Slack API error" });
+        }
+        // Return a simplified list: id + name
+        const channels = (parsed.channels ?? []).map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            is_private: c.is_private ?? false,
+            num_members: c.num_members ?? 0,
+        }));
+        return res.json({ channels });
+    } catch (err: any) {
+        return res.status(500).json({ error: err?.message ?? String(err) });
+    }
+});
+
+/**
  * GET /api/slack/members/workspace
  * Returns all members in the Slack workspace (paginated internally).
  */

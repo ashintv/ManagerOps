@@ -15,6 +15,13 @@ export interface WorkspaceMember {
   avatar?: string;
 }
 
+export interface SlackChannel {
+  id: string;
+  name: string;
+  is_private: boolean;
+  num_members: number;
+}
+
 export interface ChannelMembersResponse {
   ok: boolean;
   members: string[];
@@ -147,13 +154,17 @@ export const projectApi = {
 // ─── Slack ────────────────────────────────────────────────────────────────────
 
 export const slackApi = {
+  /** List all channels the bot has access to */
+  channels: () =>
+    get<{ channels: SlackChannel[] }>("/api/slack/channels"),
+
   /** List all workspace members */
   workspaceMembers: () =>
     get<{ ok: boolean; members: unknown[] }>("/api/slack/members/workspace"),
 
   /** List members in a specific channel */
   channelMembers: (channelId: string) =>
-    get<ChannelMembersResponse>(`/api/slack/members/channel/${channelId}`),
+    get<{ members: string[] }>(`/api/slack/members/channel/${channelId}`),
 };
 
 // ─── Agent / Documents ────────────────────────────────────────────────────────
