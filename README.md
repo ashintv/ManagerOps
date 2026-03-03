@@ -1,10 +1,10 @@
-# M-ops 🤖
+# M-ops
 
 > **M-ops** is an AI-powered DevOps assistant that lives inside Slack. It listens to messages in real time, reasons over them with a local LLM (Ollama), and takes actions on GitHub and Slack on behalf of your team. A Next.js dashboard provides a management UI for project setup and document ingestion.
 
 ---
 
-## ✨ Features
+## Features
 
 - **Slack-native AI agent** — mention the bot or send a message in any project channel; it responds intelligently using a LangGraph ReAct agent
 - **GitHub integration** — list PRs, issues, commits, repo info, and create issues directly from Slack
@@ -15,7 +15,7 @@
 
 ---
 
-## 🏗️ Architecture Overview
+## Architecture Overview
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -54,7 +54,7 @@
 
 ---
 
-## 🗂️ Repository Structure
+## Repository Structure
 
 ```
 M-ops/
@@ -102,7 +102,7 @@ M-ops/
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
@@ -118,7 +118,7 @@ M-ops/
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 
@@ -195,7 +195,7 @@ Open [http://localhost:3001](http://localhost:3001) for the dashboard.
 
 ---
 
-## 📋 API Reference
+## API Reference
 
 ### Agent
 
@@ -235,7 +235,7 @@ Open [http://localhost:3001](http://localhost:3001) for the dashboard.
 
 ---
 
-## 🤖 Agent Tools
+## Agent Tools
 
 The agent has access to **11 tools** scoped per Slack channel:
 
@@ -247,18 +247,18 @@ The agent has access to **11 tools** scoped per Slack channel:
 
 ---
 
-## 🌐 Dashboard
+## Dashboard
 
 | Tab | Purpose |
 |-----|---------|
-| 🚀 **Create Project** | Create a private Slack channel, invite team members, store GitHub credentials |
-| 📄 **Ingest Document** | Upload text/markdown into Milvus for RAG |
-| 🔍 **Search Docs** | Semantic search over ingested project documents (600 ms debounce) |
-| 👥 **Slack Members** | Browse workspace and channel members |
+| **Create Project** | Create a private Slack channel, invite team members, store GitHub credentials |
+| **Ingest Document** | Upload text/markdown into Milvus for RAG |
+| **Search Docs** | Semantic search over ingested project documents (600 ms debounce) |
+| **Slack Members** | Browse workspace and channel members |
 
 ---
 
-## 🔧 Troubleshooting
+## Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 |---------|-------------|-----|
@@ -271,13 +271,13 @@ The agent has access to **11 tools** scoped per Slack channel:
 
 ---
 
-## 📚 Documentation
+## Documentation
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Full architectural deep-dive: data flows, service internals, design decisions, Milvus schema, Redis key schema
 - [`SETUP.md`](SETUP.md) — Detailed step-by-step setup guide including Slack app configuration
 
 ---
 
-## 📄 License
+## License
 
 ISC

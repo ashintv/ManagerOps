@@ -58,19 +58,22 @@ export default function IngestDocument() {
   const charCount = content.length;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-
-      {/* Channel selector */}
-      <ChannelSelect
+    <form onSubmit={handleSubmit} className="h-full flex flex-col gap-6 pb-6">
+      {/* Grid layout for sections */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1">
+        {/* Left column */}
+        <div className="space-y-6">
+          {/* Channel selector */}
+          <ChannelSelect
         label="Target Channel"
         required
         value={channelId}
         onChange={(id, name) => { setChannelId(id); setChannelName(name); setResult(null); }}
         hint="The document will be scoped to this channel in Milvus."
-      />
+          />
 
-      {/* File drop zone */}
-      <div>
+          {/* File drop zone */}
+          <div>
         <label className="block text-xs font-medium text-zinc-300 mb-1.5">
           Document File <span className="text-zinc-500 font-normal">(optional — or paste below)</span>
         </label>
@@ -111,10 +114,10 @@ export default function IngestDocument() {
             </div>
           )}
         </div>
-      </div>
+          </div>
 
-      {/* Filename */}
-      <div>
+          {/* Filename */}
+          <div>
         <label className="block text-xs font-medium text-zinc-300 mb-1.5">
           Filename <span className="text-red-400">*</span>
         </label>
@@ -128,10 +131,13 @@ export default function IngestDocument() {
             className="w-full rounded-lg border border-zinc-600 bg-zinc-900 pl-8 pr-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 transition-colors"
           />
         </div>
-      </div>
+          </div>
+        </div>
 
-      {/* Content textarea */}
-      <div>
+        {/* Right column */}
+        <div className="space-y-6">
+          {/* Content textarea */}
+          <div className="flex flex-col h-full">
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-xs font-medium text-zinc-300">
             Content <span className="text-red-400">*</span>
@@ -142,21 +148,23 @@ export default function IngestDocument() {
             </span>
           )}
         </div>
-        <textarea
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          rows={12}
-          required
-          placeholder="Paste your document content here, or drop a file above…"
-          className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 resize-y font-mono leading-relaxed transition-colors"
-        />
+            <textarea
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              required
+              placeholder="Paste your document content here, or drop a file above…"
+              className="w-full flex-1 rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 resize-none font-mono leading-relaxed transition-colors"
+            />
+          </div>
+        </div>
       </div>
 
-      {/* Submit */}
-      <button
+      {/* Submit & Results */}
+      <div className="flex-shrink-0 space-y-4">
+        <button
         type="submit"
         disabled={loading || !channelId.trim() || !filename.trim() || !content.trim()}
-        className="group relative w-full overflow-hidden rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.99]"
+        className="group relative w-full overflow-hidden rounded-xl bg-indigo-600 py-3.5 text-base font-semibold text-white transition-all hover:bg-indigo-500 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.99]"
       >
         {loading ? (
           <span className="flex items-center justify-center gap-2">
@@ -169,11 +177,11 @@ export default function IngestDocument() {
             Ingest into{channelName ? ` #${channelName}` : " channel"}
           </span>
         )}
-      </button>
+        </button>
 
-      {/* Success */}
-      {result && (
-        <div className="rounded-xl border border-emerald-700/60 bg-emerald-950/40 p-4 space-y-2">
+        {/* Success */}
+        {result && (
+        <div className="rounded-xl border border-emerald-700/60 bg-emerald-950/40 p-5 space-y-2 shadow-lg">
           <div className="flex items-center gap-2">
             <span className="text-emerald-400 text-lg">✓</span>
             <p className="text-sm font-semibold text-emerald-300">{result.message}</p>
@@ -190,17 +198,18 @@ export default function IngestDocument() {
           </div>
           <p className="text-xs text-zinc-500">File: {result.filename}</p>
         </div>
-      )}
+        )}
 
-      {/* Error */}
-      {error && (
-        <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-4 flex items-start gap-3">
+        {/* Error */}
+        {error && (
+        <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-5 flex items-start gap-3 shadow-lg">
           <span className="text-red-400 text-lg flex-shrink-0">✗</span>
           <p className="text-sm text-red-300">{error}</p>
         </div>
-      )}
+        )}
+      </div>
     </form>
   );
 }
 
-// Made with Bob
+// 
