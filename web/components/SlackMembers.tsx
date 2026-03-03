@@ -7,7 +7,7 @@ import ChannelSelect from "./ChannelSelect";
 
 function MemberRow({ member }: { member: WorkspaceMember }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-zinc-700/60 bg-zinc-800/40 px-4 py-3 hover:border-zinc-600 hover:bg-zinc-800/60 transition-colors">
+    <div className="flex items-center gap-3 rounded-xl border border-zinc-700/60 bg-zinc-800/40 px-4 py-3 hover:border-zinc-600 hover:bg-zinc-800/60 hover:shadow-md transition-all">
       {member.avatar ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={member.avatar} alt={member.displayName} className="h-10 w-10 rounded-full flex-shrink-0 ring-2 ring-zinc-700" />
@@ -66,7 +66,7 @@ function ChannelMembersList({
   const enriched = memberIds.map((id) => allMembers.find((m) => m.slackId === id));
 
   return (
-    <div className="rounded-xl border border-zinc-700/60 bg-zinc-800/20 p-4 space-y-3">
+    <div className="rounded-xl border border-zinc-700/60 bg-zinc-800/20 p-5 space-y-3 shadow-lg">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
           #{channelName || channelId}
@@ -136,10 +136,11 @@ export default function SlackMembers() {
   );
 
   return (
-    <div className="space-y-6">
-
-      {/* Channel member lookup */}
-      <div className="rounded-xl border border-zinc-700/60 bg-zinc-800/20 p-5 space-y-4">
+    <div className="h-full flex flex-col gap-6 pb-6">
+      {/* Grid layout for sections */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 overflow-hidden">
+        {/* Channel member lookup */}
+        <div className="rounded-xl border border-zinc-700/60 bg-zinc-800/20 p-6 space-y-4 shadow-lg flex flex-col overflow-hidden">
         <div>
           <h3 className="text-sm font-semibold text-zinc-200">Channel Members</h3>
           <p className="text-xs text-zinc-500 mt-0.5">Select a channel to see who's in it</p>
@@ -150,11 +151,13 @@ export default function SlackMembers() {
           onChange={(id, name) => { setChannelId(id); setChannelName(name); }}
           placeholder="Pick a channel…"
         />
-        <ChannelMembersList channelId={channelId} channelName={channelName} allMembers={members} />
-      </div>
+          <div className="flex-1 overflow-y-auto pr-2">
+            <ChannelMembersList channelId={channelId} channelName={channelName} allMembers={members} />
+          </div>
+        </div>
 
-      {/* Workspace member list */}
-      <div className="space-y-4">
+        {/* Workspace member list */}
+        <div className="space-y-4 flex flex-col overflow-hidden">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-zinc-200">Workspace Members</h3>
@@ -162,10 +165,10 @@ export default function SlackMembers() {
               <p className="text-xs text-zinc-500 mt-0.5">{members.length} members total</p>
             )}
           </div>
-        </div>
+          </div>
 
-        {/* Search */}
-        <div className="relative">
+          {/* Search */}
+          <div className="relative flex-shrink-0">
           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
@@ -177,20 +180,20 @@ export default function SlackMembers() {
             placeholder="Search by name, @handle, email, or Slack ID…"
             className="w-full rounded-lg border border-zinc-600 bg-zinc-900 pl-9 pr-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40 transition-colors"
           />
-        </div>
+          </div>
 
-        {error && (
-          <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-4 text-sm text-red-300">
+          {error && (
+          <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-5 text-sm text-red-300 shadow-lg">
             ✗ {error}
           </div>
-        )}
+          )}
 
-        {loading ? (
+          {loading ? (
           <div className="flex items-center justify-center py-12">
             <span className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
           </div>
-        ) : (
-          <div className="space-y-2">
+          ) : (
+            <div className="space-y-2 flex-1 overflow-y-auto pr-2">
             {filtered.length === 0 && search && (
               <div className="flex flex-col items-center justify-center py-12 text-center">
                 <div className="text-3xl mb-2 opacity-40">👤</div>
@@ -205,12 +208,13 @@ export default function SlackMembers() {
             )}
             {filtered.map((m) => (
               <MemberRow key={m.slackId} member={m} />
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-// Made with Bob
+// 

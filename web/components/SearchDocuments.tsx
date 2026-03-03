@@ -26,7 +26,7 @@ function ResultCard({ result, index }: { result: SearchResult; index: number }) 
   const hasMore = result.text.length > 240;
 
   return (
-    <div className="group rounded-xl border border-zinc-700/60 bg-zinc-800/40 p-4 space-y-3 hover:border-zinc-600 transition-colors">
+    <div className="group rounded-xl border border-zinc-700/60 bg-zinc-800/40 p-5 space-y-3 hover:border-zinc-600 hover:shadow-md transition-all">
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
@@ -103,10 +103,11 @@ export default function SearchDocuments() {
   }, [debouncedQuery, channelId, topK]);
 
   return (
-    <div className="space-y-6">
-
-      {/* Search bar */}
-      <div>
+    <div className="h-full flex flex-col gap-6 pb-6">
+      {/* Search controls */}
+      <div className="flex-shrink-0 space-y-6">
+        {/* Search bar */}
+        <div>
         <label className="block text-xs font-medium text-zinc-300 mb-1.5">Search Query</label>
         <div className="relative">
           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500">
@@ -134,10 +135,10 @@ export default function SearchDocuments() {
           )}
         </div>
         <p className="mt-1 text-xs text-zinc-600">Results update automatically · 600ms debounce</p>
-      </div>
+        </div>
 
-      {/* Filters row */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {/* Filters row */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Channel filter */}
         <ChannelSelect
           label="Filter by Channel"
@@ -167,10 +168,10 @@ export default function SearchDocuments() {
             ))}
           </div>
         </div>
-      </div>
+        </div>
 
-      {/* Status bar */}
-      {searched && !loading && (
+        {/* Status bar */}
+        {searched && !loading && (
         <div className="flex items-center justify-between text-xs text-zinc-500 border-b border-zinc-800 pb-3">
           <span>
             {results.length > 0
@@ -184,43 +185,46 @@ export default function SearchDocuments() {
             </span>
           )}
         </div>
-      )}
+        )}
 
-      {/* Error */}
-      {error && (
-        <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-4 flex items-start gap-3">
+        {/* Error */}
+        {error && (
+        <div className="rounded-xl border border-red-700/60 bg-red-950/40 p-5 flex items-start gap-3 shadow-lg">
           <span className="text-red-400 flex-shrink-0">✗</span>
           <p className="text-sm text-red-300">{error}</p>
         </div>
-      )}
+        )}
+      </div>
 
-      {/* Results */}
-      {results.length > 0 && (
+      {/* Results - scrollable area */}
+      <div className="flex-1 overflow-y-auto pr-2">
+        {results.length > 0 && (
         <div className="space-y-3">
           {results.map((r, i) => (
             <ResultCard key={`${r.docId}-${r.chunkIdx}-${i}`} result={r} index={i} />
           ))}
         </div>
-      )}
+        )}
 
-      {/* Empty state */}
-      {!query && (
+        {/* Empty state */}
+        {!query && (
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <div className="text-4xl mb-3 opacity-40">🔍</div>
           <p className="text-sm text-zinc-500">Type a query above to search ingested documents</p>
           <p className="text-xs text-zinc-600 mt-1">Optionally filter by channel to narrow results</p>
         </div>
-      )}
+        )}
 
-      {searched && !loading && results.length === 0 && !error && (
+        {searched && !loading && results.length === 0 && !error && (
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <div className="text-4xl mb-3 opacity-40">📭</div>
           <p className="text-sm text-zinc-500">No results found for &ldquo;{debouncedQuery}&rdquo;</p>
           <p className="text-xs text-zinc-600 mt-1">Try a different query or ingest more documents</p>
         </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
 
-// Made with Bob
+// 

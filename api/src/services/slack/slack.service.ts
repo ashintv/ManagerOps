@@ -8,4 +8,4 @@
  * Import `SlackRawSocket` from `./slack.events.new.js` instead.
  */
 
-// Made with Bob
+// 

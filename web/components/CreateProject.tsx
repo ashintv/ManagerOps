@@ -28,7 +28,7 @@ function MemberCard({
     <button
       type="button"
       onClick={onToggle}
-      className={`flex items-center gap-3 rounded-lg border p-3 text-left transition-all ${
+      className={`flex items-center gap-1.5 rounded-md border p-1.5 text-left transition-all h-[42px] ${
         selected
           ? "border-indigo-500 bg-indigo-900/40"
           : "border-zinc-700 bg-zinc-800/50 hover:border-zinc-500"
@@ -36,17 +36,17 @@ function MemberCard({
     >
       {member.avatar ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={member.avatar} alt={member.displayName} className="h-8 w-8 rounded-full" />
+        <img src={member.avatar} alt={member.displayName} className="h-6 w-6 rounded-full flex-shrink-0" />
       ) : (
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-700 text-sm font-bold text-white">
+        <div className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-700 text-[10px] font-bold text-white flex-shrink-0">
           {(member.displayName || member.slackName)[0]?.toUpperCase()}
         </div>
       )}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-zinc-100">{member.displayName || member.realName}</p>
-        <p className="truncate text-xs text-zinc-400">@{member.slackName}</p>
+        <p className="truncate text-[11px] font-medium text-zinc-100 leading-tight">{member.displayName || member.realName}</p>
+        <p className="truncate text-[9px] text-zinc-400 leading-tight">@{member.slackName}</p>
       </div>
-      {selected && <span className="text-indigo-400">✓</span>}
+      {selected && <span className="text-indigo-400 text-xs flex-shrink-0">✓</span>}
     </button>
   );
 }
@@ -153,9 +153,13 @@ export default function CreateProject() {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {/* ── Project Metadata ── */}
-      <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-5 space-y-4">
+    <form onSubmit={handleSubmit} className="h-full flex flex-col gap-6 pb-6">
+      {/* Grid layout for sections */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 overflow-hidden">
+        {/* Left column - Project Metadata & GitHub */}
+        <div className="lg:col-span-2 space-y-6 overflow-y-auto pr-2">
+          {/* ── Project Metadata ── */}
+          <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-6 space-y-4 shadow-lg">
         <h2 className="text-sm font-semibold uppercase tracking-widest text-zinc-400">Project Details</h2>
 
         {/* Title + name check */}
@@ -227,10 +231,10 @@ export default function CreateProject() {
             </div>
           )}
         </div>
-      </section>
+          </section>
 
-      {/* ── GitHub Config ── */}
-      <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-5 space-y-4">
+          {/* ── GitHub Config ── */}
+          <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-6 space-y-4 shadow-lg">
         <h2 className="text-sm font-semibold uppercase tracking-widest text-zinc-400">GitHub</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {[
@@ -252,10 +256,11 @@ export default function CreateProject() {
             </div>
           ))}
         </div>
-      </section>
+          </section>
+        </div>
 
-      {/* ── Team Members ── */}
-      <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-5 space-y-3">
+        {/* Right column - Team Members (scrollable) */}
+        <section className="rounded-xl border border-zinc-700 bg-zinc-800/50 p-6 space-y-3 shadow-lg flex flex-col overflow-hidden">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold uppercase tracking-widest text-zinc-400">Team Members</h2>
           <span className="text-xs text-zinc-500">{selectedMembers.length} selected</span>
@@ -271,7 +276,7 @@ export default function CreateProject() {
         {membersLoading ? (
           <p className="text-xs text-zinc-500 py-4 text-center">Loading workspace members…</p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2 overflow-y-auto pr-2 flex-1">
             {filteredMembers.map((m) => (
               <MemberCard
                 key={m.slackId}
@@ -285,20 +290,22 @@ export default function CreateProject() {
             )}
           </div>
         )}
-      </section>
+        </section>
+      </div>
 
-      {/* ── Submit ── */}
-      <button
+      {/* ── Submit & Result ── */}
+      <div className="flex-shrink-0 space-y-4">
+        <button
         type="submit"
         disabled={submitting || !nameCheck?.available || selectedMembers.length === 0}
-        className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+        className="w-full rounded-xl bg-indigo-600 py-3.5 text-base font-semibold text-white transition-all hover:bg-indigo-500 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.99]"
       >
         {submitting ? "Creating project…" : "Create Project"}
-      </button>
+        </button>
 
-      {/* ── Result ── */}
-      {result && (
-        <div className={`rounded-xl border p-4 text-sm ${result.ok ? "border-emerald-700 bg-emerald-900/30 text-emerald-300" : "border-red-700 bg-red-900/30 text-red-300"}`}>
+        {/* ── Result ── */}
+        {result && (
+        <div className={`rounded-xl border p-5 text-sm shadow-lg ${result.ok ? "border-emerald-700 bg-emerald-900/30 text-emerald-300" : "border-red-700 bg-red-900/30 text-red-300"}`}>
           {result.ok ? (
             <>
               <p className="font-semibold">✓ {result.message}</p>
@@ -307,10 +314,11 @@ export default function CreateProject() {
           ) : (
             <p>✗ {result.message}</p>
           )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </form>
   );
 }
 
-// Made with Bob
+// 
