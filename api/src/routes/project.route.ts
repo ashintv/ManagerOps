@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
+import mongoose from "mongoose";
 import { slack_service, redis_service } from "../index.js";
+import { Channel, User, GitCredentials } from "../db/mongo.js";
 import { CHANNELS } from "../config/channels.config.js";
 import type { SlackQueueMessage } from "../types.js";
 
@@ -122,7 +124,7 @@ router.post("/", async (req, res) => {
 
     const { users, invited, pending, metadata, git } = parsed.data;
 
-    try {
+    try {x
         // ── 1. Slugify title and verify channel name is not already taken ──────
         const channelName = slugifyTitle(metadata.title);
 
@@ -220,23 +222,120 @@ router.post("/", async (req, res) => {
             inviteErrors,
         };
 
-        // ── 5. Save project record to Redis (namespaced key) ──────────────────
-        await redis_service.set(`project:${projectId}`, projectRecord);
-        console.log(`[Project] ✅ Saved to Redis: project:${projectId}`);
+        // ── 5. Create/update User documents in MongoDB ─────────────────────────
+        // We need to store ObjectIds, not slackIds, so first ensure all users exist
+        const userObjectIds: mongoose.Types.ObjectId[] = [];
+        const invitedObjectIds: mongoose.Types.ObjectId[] = [];
+        const enrichedUsers: typeof users = [];
 
-        // ── 6. Store GitCredentials separately so the agent can load them ──────
-        // Stored under "git:<channelId>" — token is kept here (not in project record)
-        await redis_service.set(`git:${slackChannelId}`, {
+        // Process main users - fetch existing data first, then merge with new data
+        for (const u of users) {
+            // First, try to find existing user to preserve their profile data
+            const existingUser = await User.findOne({ slackId: u.slackId });
+            
+            // Merge: keep existing profile data, only update what's provided
+            const userDoc = await User.findOneAndUpdate(
+                { slackId: u.slackId },
+                {
+                    slackId: u.slackId,
+                    slackName: u.slackName,
+                    // Only update these fields if they're provided, otherwise keep existing
+                    ...(u.name && { name: u.name }),
+                    ...(u.email && { email: u.email }),
+                    ...(u.role && { role: u.role }),
+                    ...(u.skills && u.skills.length > 0 && { skills: u.skills }),
+                    ...(u.specializations && u.specializations.length > 0 && { specializations: u.specializations }),
+                    ...(u.experience && { experience: u.experience }),
+                    ...(u.timezone && { timezone: u.timezone }),
+                    ...(u.availability && { availability: u.availability }),
+                    ...(u.github && { github: u.github }),
+                    ...(u.metadata && { metadata: u.metadata }),
+                },
+                { upsert: true, new: true }
+            );
+            
+            userObjectIds.push(userDoc._id);
+            
+            // Store enriched user data for the team summary
+            enrichedUsers.push({
+                slackId: userDoc.slackId,
+                slackName: userDoc.slackName,
+                name: userDoc.name ?? undefined,
+                email: userDoc.email ?? undefined,
+                role: userDoc.role ?? undefined,
+                skills: userDoc.skills || [],
+                specializations: userDoc.specializations || [],
+                experience: userDoc.experience ? {
+                    years: userDoc.experience.years ?? undefined,
+                    level: userDoc.experience.level ?? undefined,
+                    summary: userDoc.experience.summary ?? undefined,
+                } : undefined,
+                timezone: userDoc.timezone ?? undefined,
+                availability: userDoc.availability ?? undefined,
+                github: userDoc.github ?? undefined,
+                metadata: userDoc.metadata ? Object.fromEntries(userDoc.metadata) : undefined,
+            });
+        }
+
+        // Process invited users
+        for (const u of nowInvited) {
+            const userDoc = await User.findOneAndUpdate(
+                { slackId: u.slackId },
+                {
+                    slackId: u.slackId,
+                    slackName: u.slackName,
+                    ...(u.name && { name: u.name }),
+                    ...(u.role && { role: u.role }),
+                },
+                { upsert: true, new: true }
+            );
+            invitedObjectIds.push(userDoc._id);
+        }
+
+        console.log(`[Project] ✅ Created/updated ${userObjectIds.length} user documents`);
+
+        // ── 6. Save project record to MongoDB ──────────────────────────────────
+        const channelDoc = new Channel({
+            slackChannelId,
+            slackChannelName,
+            metadata: {
+                ...metadata,
+                slackChannel: slackChannelId,
+            },
+            git: {
+                repoName: git.repoName,
+                user: git.user,
+                org: git.org ?? null,
+                branch: git.branch,
+                private: git.private,
+            },
+            team: {
+                users: userObjectIds,
+                invited: invitedObjectIds,
+                pending: [],
+            },
+            inviteErrors,
+        });
+        
+        await channelDoc.save();
+        console.log(`[Project] ✅ Saved to MongoDB: ${slackChannelId}`);
+
+        // ── 7. Store GitCredentials separately in MongoDB ──────────────────────
+        const gitCreds = new GitCredentials({
+            channelId: slackChannelId,
             token: git.token,
             owner: git.org ?? git.user,
-            repo:  git.repoName,
+            repo: git.repoName,
         });
+        
+        await gitCreds.save();
         console.log(`[Project] ✅ Git credentials stored for channel: ${slackChannelId}`);
 
-        // ── 7. Enqueue project initialization message for the agent ───────────
+        // ── 8. Enqueue project initialization message for the agent ───────────
         // The runtime loop will dequeue this and run the agent with the init prompt.
-        const teamSummary = projectRecord.team.users
-            .map((u) => `• ${u.name ?? u.slackName} (<@${u.slackId}>) — role: ${u.role ?? "unspecified"}, skills: ${u.skills.join(", ") || "none"}, level: ${u.experience?.level ?? "unknown"}`)
+        // Use enriched user data (from MongoDB) instead of the original request data
+        const teamSummary = enrichedUsers
+            .map((u) => `• ${u.name ?? u.slackName} (<@${u.slackId}>) — role: ${u.role ?? "unspecified"}, skills: ${(u.skills || []).join(", ") || "none"}, level: ${u.experience?.level ?? "unknown"}`)
             .join("\n");
 
         const initText =
@@ -356,14 +455,30 @@ router.get("/workspace-members", async (_req, res) => {
  */
 router.get("/:channelId", async (req, res) => {
     try {
-        const projectId = req.params.channelId;
-        // Look up by namespaced key
-        const project = await redis_service.get(`project:${projectId}`);
+        const channelId = req.params.channelId;
+        
+        // Look up project in MongoDB
+        const channel = await Channel.findOne({ slackChannelId: channelId })
+            .populate('team.users')
+            .populate('team.invited')
+            .populate('team.pending');
 
-        if (!project) {
+        if (!channel) {
             res.status(404).json({ error: "Project not found" });
             return;
         }
+
+        // Format response to match expected structure
+        const project = {
+            id: channel.slackChannelId,
+            slackChannelId: channel.slackChannelId,
+            slackChannelName: channel.slackChannelName,
+            metadata: channel.metadata,
+            git: channel.git,
+            team: channel.team,
+            createdAt: channel.createdAt,
+            inviteErrors: channel.inviteErrors,
+        };
 
         res.json({ project });
     } catch (err: any) {

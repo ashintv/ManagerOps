@@ -6,6 +6,7 @@ import { GitHubService } from "../github/github.service.js";
 import { MilvusStore } from "./milvus.store.js";
 import type { RedisService } from "../redis/redis.service.js";
 import type { SlackRawSocket } from "../slack/slack.events.new.js";
+import { GitCredentials as GitCredsModel, Channel, User } from "../../db/mongo.js";
 
 dotenv.config();
 
@@ -28,14 +29,14 @@ export class ToolService {
 
   /**
    * Returns all tools (GitHub + Slack + Search) scoped to the given Slack channel.
-   * GitHub credentials are read from Redis using the channel as the key.
-   * Falls back to environment variables if no credentials are stored in Redis.
+   * GitHub credentials are read from MongoDB using the channel as the key.
+   * Falls back to environment variables if no credentials are stored in MongoDB.
    *
    * @param channel  Slack channel ID (e.g. "C0AHB41FU79")
    */
   async LoadTools(channel: string) {
-    // Credentials are stored under "git:<channelId>" (set by project.route.ts on project creation)
-    const stored = await this.redis.get<GitCredentials>(`git:${channel}`);
+    // Credentials are stored in MongoDB GitCredentials collection
+    const stored = await GitCredsModel.findOne({ channelId: channel });
 
     const cred: Credentials = {
       token: stored?.token ?? process.env.GITHUB_TOKEN ?? "",
@@ -252,21 +253,43 @@ export class ToolService {
     return tool(
       async () => {
         try {
-          const project = await this.redis.get<{
-            team?: { users?: ProjectMember[] };
-          }>(`project:${channel}`);
+          // Fetch project from MongoDB
+          const project = await Channel.findOne({ slackChannelId: channel })
+            .populate('team.users');
 
           if (!project) {
             return `No project found for channel ${channel}. Has a project been created yet?`;
           }
 
-          const members: ProjectMember[] = project.team?.users ?? [];
+          const members = project.team?.users ?? [];
 
           if (!members.length) {
             return `Project found but no team members are registered for channel ${channel}.`;
           }
 
-          return JSON.stringify(members, null, 2);
+          // Format members data
+          const formattedMembers = await Promise.all(
+            members.map(async (userId: any) => {
+              const user = await User.findOne({ slackId: userId });
+              if (!user) return null;
+              return {
+                slackId: user.slackId,
+                slackName: user.slackName,
+                name: user.name,
+                role: user.role,
+                skills: user.skills,
+                specializations: user.specializations,
+                experience: user.experience,
+                timezone: user.timezone,
+                availability: user.availability,
+                github: user.github,
+                email: user.email,
+              };
+            })
+          );
+
+          const validMembers = formattedMembers.filter(m => m !== null);
+          return JSON.stringify(validMembers, null, 2);
         } catch (err) {
           return `Error loading project members: ${err}`;
         }

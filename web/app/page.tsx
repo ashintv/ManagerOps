@@ -5,8 +5,10 @@ import CreateProject from "../components/CreateProject";
 import IngestDocument from "../components/IngestDocument";
 import SearchDocuments from "../components/SearchDocuments";
 import SlackMembers from "../components/SlackMembers";
+import UserOnboarding from "../components/UserOnboarding";
 
 const TABS = [
+  { id: "onboarding", label: "User Onboarding" },
   { id: "create", label: "Create Project" },
   { id: "ingest", label: "Ingest Document" },
   { id: "search", label: "Search Docs" },
@@ -16,7 +18,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 export default function Dashboard() {
-  const [activeTab, setActiveTab] = useState<TabId>("create");
+  const [activeTab, setActiveTab] = useState<TabId>("onboarding");
 
   return (
     <div className="h-screen w-screen bg-zinc-950 text-zinc-100 flex flex-col">
@@ -62,6 +64,22 @@ export default function Dashboard() {
       {/* ── Content ── */}
       <main className="flex-1 overflow-hidden px-8 py-6 bg-gradient-to-br from-zinc-950 via-zinc-950 to-zinc-900">
         <div className="max-w-7xl mx-auto h-full flex flex-col">
+          {activeTab === "onboarding" && (
+            <section className="flex flex-col h-full min-h-0">
+              <div className="mb-5 flex-shrink-0">
+                <h2 className="text-2xl font-bold text-zinc-50">
+                  User Onboarding
+                </h2>
+                <p className="mt-2 text-sm text-zinc-400 leading-relaxed">
+                  Create your account with Slack OTP verification. Complete your profile to get started with M-ops.
+                </p>
+              </div>
+              <div className="flex-1 min-h-0 overflow-auto">
+                <UserOnboarding />
+              </div>
+            </section>
+          )}
+
           {activeTab === "create" && (
             <section className="flex flex-col h-full min-h-0">
               <div className="mb-5 flex-shrink-0">
