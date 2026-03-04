@@ -24,6 +24,7 @@ export class SlackRawSocket {
     private appToken: string;
     private http: AxiosInstance;
     private kafka: KafkaService | null = null;
+    private botUserId: string;
 
     // Reconnect state
     private reconnectDelay = 1_000;   // starts at 1s, doubles each attempt
@@ -39,8 +40,10 @@ export class SlackRawSocket {
     constructor() {
         if (!process.env.SLACK_APP_TOKEN) throw new Error("SLACK_APP_TOKEN not set");
         if (!process.env.SLACK_BOT_TOKEN) throw new Error("SLACK_BOT_TOKEN not set");
+        if (!process.env.SLACK_BOT_USER_ID) throw new Error("SLACK_BOT_USER_ID not set");
 
         this.appToken = process.env.SLACK_APP_TOKEN;
+        this.botUserId = process.env.SLACK_BOT_USER_ID;
 
         this.http = axios.create({
             baseURL: "https://slack.com/api/",
@@ -215,8 +218,17 @@ export class SlackRawSocket {
         switch (innerType) {
             // ── Message (DM, group, channel) ───────────────────────────────────
             case "message": {
-                // Skip system subtypes (channel_join, message_changed, etc.) and bot messages
-                if (innerEvent.subtype || innerEvent.bot_id) break;
+                // Skip system subtypes (channel_join, message_changed, etc.)
+                if (innerEvent.subtype) {
+                    console.log(`[Slack] ⏭ Skipping message with subtype: ${innerEvent.subtype}`);
+                    break;
+                }
+                
+                // Skip bot messages (critical to prevent loops)
+                if (innerEvent.bot_id || innerEvent.bot_profile) {
+                    console.log(`[Slack] ⏭ Skipping bot message from bot_id: ${innerEvent.bot_id}`);
+                    break;
+                }
 
                 const user: string = innerEvent.user ?? "";
                 const text: string = innerEvent.text ?? "";
@@ -224,6 +236,18 @@ export class SlackRawSocket {
                 const channelType: string = innerEvent.channel_type ?? "";
                 const ts: string = innerEvent.ts ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
+
+                // Additional safety check - skip if no user (bot messages sometimes lack user field)
+                if (!user) {
+                    console.log(`[Slack] ⏭ Skipping message with no user field`);
+                    break;
+                }
+
+                // CRITICAL: Skip if user is the bot itself
+                if (user === this.botUserId) {
+                    console.log(`[Slack] ⏭ Skipping message from bot user: ${user}`);
+                    break;
+                }
 
                 console.log(`[Slack] 💬 Message from ${user} in ${channel} [${channelType}]: ${text}`);
 
@@ -246,11 +270,23 @@ export class SlackRawSocket {
 
             // ── Bot @mentioned in a channel ────────────────────────────────────
             case "app_mention": {
+                // Skip bot messages (shouldn't happen, but safety first)
+                if (innerEvent.bot_id || innerEvent.bot_profile) {
+                    console.log(`[Slack] ⏭ Skipping bot app_mention from bot_id: ${innerEvent.bot_id}`);
+                    break;
+                }
+
                 const user: string = innerEvent.user ?? "";
                 const rawText: string = innerEvent.text ?? "";
                 const channel: string = innerEvent.channel ?? "";
                 const ts: string = innerEvent.ts ?? "";
                 const threadTs: string | undefined = innerEvent.thread_ts;
+
+                // Skip if no user or if user is the bot itself
+                if (!user || user === this.botUserId) {
+                    console.log(`[Slack] ⏭ Skipping app_mention from bot user or no user: ${user}`);
+                    break;
+                }
 
                 // Strip the mention tag (e.g. <@U0AHVQFG90C>)
                 const text = rawText.replace(/<@[A-Z0-9]+>/g, "").trim();

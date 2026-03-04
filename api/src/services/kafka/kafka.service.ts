@@ -64,6 +64,12 @@ export class KafkaService {
             return true;
         }
 
+        // Filter out messages with bot_profile (bot messages)
+        if (message.raw?.bot_profile) {
+            console.log(`[Kafka] 🚫 Filtering bot message with bot_profile: ${message.raw.bot_profile?.id}`);
+            return true;
+        }
+
         // Filter out messages with subtype (system messages, bot messages, etc.)
         // BUT allow thread_broadcast subtype (user messages shared to channel)
         if (message.raw?.subtype && message.raw.subtype !== 'thread_broadcast') {
@@ -143,8 +149,8 @@ export class KafkaService {
             throw new Error("[Kafka] Consumer not connected. Call connectConsumer() first.");
         }
 
-        // Subscribe from beginning to avoid missing messages during startup
-        await this.consumer.subscribe({ topic, fromBeginning: true });
+        // Subscribe from latest to avoid replaying old messages on restart
+        await this.consumer.subscribe({ topic, fromBeginning: false });
 
         await this.consumer.run({
             eachMessage: async ({ topic, partition, message }: EachMessagePayload) => {
@@ -157,6 +163,13 @@ export class KafkaService {
                     }
 
                     const parsed = JSON.parse(value);
+                    
+                    // Additional bot message filtering at consumer level
+                    if (this.shouldFilterMessage(parsed)) {
+                        console.log(`[Kafka] ⏭ Skipping filtered message at offset ${offset}`);
+                        return;
+                    }
+                    
                     console.log(`[Kafka] 📥 Processing message from ${topic} at offset ${offset}`);
                     await handler(parsed);
                     console.log(`[Kafka] ✅ Successfully processed message at offset ${offset}`);
@@ -170,7 +183,7 @@ export class KafkaService {
             },
         });
 
-        console.log(`[Kafka] ✅ Subscribed to topic: ${topic} (from beginning)`);
+        console.log(`[Kafka] ✅ Subscribed to topic: ${topic} (from latest offset)`);
     }
 
     /**

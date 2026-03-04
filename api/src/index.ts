@@ -53,19 +53,24 @@ app.listen(3000, async () => {
         agent_service.setKafka(kafka_service);
         console.log("[Agent] ✅ Kafka attached");
 
-        // Start Slack Socket Mode listener — sends all incoming events to Kafka topic
-        console.log("[Slack] Starting Socket Mode listener...");
-        await slack_service.start();
-        console.log("[Slack] ✅ Socket Mode listener started");
-
-        // Start agent runtime loop — consumes from Kafka topic and invokes agent per channel
-        // Runs in background (non-blocking — intentionally not awaited)
+        // Start agent runtime loop FIRST — consumes from Kafka topic and invokes agent per channel
+        // This ensures the consumer is ready before Slack starts sending messages
         console.log("[Agent] Starting runtime loop...");
         agent_service.startRuntime().catch((err) => {
             console.error("[AgentService] ❌ Runtime loop crashed:", err);
             console.error("[AgentService] 📋 Stack trace:", err.stack);
             process.exit(1); // Exit on critical failure
         });
+
+        // Wait a moment to ensure Kafka consumer is fully subscribed
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        console.log("[Agent] ✅ Runtime loop started and ready");
+
+        // Start Slack Socket Mode listener LAST — sends all incoming events to Kafka topic
+        // This prevents messages from being queued before the agent is ready to process them
+        console.log("[Slack] Starting Socket Mode listener...");
+        await slack_service.start();
+        console.log("[Slack] ✅ Socket Mode listener started");
 
         console.log("=".repeat(60));
         console.log("✅ Server running on port 3000");

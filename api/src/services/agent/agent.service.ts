@@ -129,6 +129,12 @@ export class AgentService {
                 return;
             }
 
+            // CRITICAL: Skip bot messages to prevent infinite loops
+            if (job.raw?.bot_id || job.raw?.bot_profile) {
+                console.log(`[AgentService] ⏭ Skipping bot message (bot_id: ${job.raw.bot_id})`);
+                return;
+            }
+
             if (
                 job.eventType !== "message" &&
                 job.eventType !== "app_mention" &&
@@ -151,28 +157,20 @@ export class AgentService {
                 const agent = await this.buildAgent(job.channelId);
                 console.log(`[AgentService] ✅ Agent created for channel ${job.channelId}`);
                
-                const query = `[Slack channel: ${job.channelId}]\n${job.text}`;
-                console.log(`[AgentService] 🤖 Invoking agent with query...`);
+                // Include thread context in the query so the agent can reply in the thread
+                const threadInfo = job.threadTs ? `\nReply in thread using threadTs: ${job.threadTs}` : `\nReply to message with ts: ${job.ts}`;
+                const query = `[Slack channel: ${job.channelId}]\n[User: <@${job.userId}>]\n${threadInfo}\n\nUser message: ${job.text}`;
+                
+                console.log(`[AgentService] 🤖 Invoking agent...`);
                 const result = await agent.invoke({
                     messages: [{ role: "user", content: query }],
                 });
 
-                // Extract the last assistant message as the reply text (normalise to string)
-                const raw = result.messages?.[result.messages.length - 1]?.content ?? "";
-                const replyContent: string = typeof raw === "string" ? raw : JSON.stringify(raw);
+                console.log(`[AgentService] ✅ Agent completed execution for ${job.channelId}`);
+                console.log(`[AgentService] 📋 Result messages:`, JSON.stringify(result.messages?.map((m: any) => ({ role: m.role || m._getType?.(), content: typeof m.content === 'string' ? m.content.substring(0, 100) : m.content })), null, 2));
 
-                if (!replyContent || !replyContent.trim()) {
-                    console.warn(`[AgentService] ⚠️ Agent returned empty response for ${job.channelId}`);
-                    return;
-                }
-
-                console.log(`[AgentService] ✅ Agent response for ${job.channelId}: "${replyContent.substring(0, 100)}${replyContent.length > 100 ? '...' : ''}"`);
-
-                // Send the agent's reply back to Slack (thread if possible)
-                const replyTs = job.threadTs ?? job.ts;
-                console.log(`[AgentService] 📤 Sending reply to ${job.channelId} (thread: ${replyTs})...`);
-                await this.slackSocket.sendMessage(job.channelId, replyContent, replyTs);
-                console.log(`[AgentService] ✅ Reply sent successfully to ${job.channelId}`);
+                // The agent should use the slack_sendMessage tool to respond
+                // We don't manually send messages here - the tool handles it
 
             } catch (err: any) {
                 console.error(`[AgentService] ❌ Agent invocation error for channel ${job.channelId}:`, err);
