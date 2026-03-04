@@ -1,36 +1,82 @@
 import "dotenv/config";
 import app from "./server.js";
 import { RedisService } from "./services/redis/redis.service.js";
+import { KafkaService } from "./services/kafka/kafka.service.js";
 import { AgentService } from "./services/agent/agent.service.js";
 import { GitHubService } from "./services/github/github.service.js";
 import { SlackRawSocket } from "./services/slack/slack.events.new.js";
 import { connectDB } from "./db/mongo.js";
 
 export const redis_service = new RedisService();
+export const kafka_service = new KafkaService();
 export const slack_service = new SlackRawSocket();
 export const git_service = new GitHubService();
 export const agent_service = new AgentService(redis_service, git_service);
 
 app.listen(3000, async () => {
-    console.log(`Server running on port 3000`);
+    console.log("=".repeat(60));
+    console.log("🚀 M-ops Server Starting...");
+    console.log("=".repeat(60));
 
-    // Connect to MongoDB
-    await connectDB();
+    try {
+        // Connect to MongoDB
+        console.log("[MongoDB] Connecting...");
+        await connectDB();
+        console.log("[MongoDB] ✅ Connected");
 
-    await redis_service.connect();
-    console.log("[Redis] Connected");
+        // Connect to Redis
+        console.log("[Redis] Connecting...");
+        await redis_service.connect();
+        console.log("[Redis] ✅ Connected");
 
-    // Attach Redis to Slack service so incoming events can be enqueued to SLACK_QUEUE
-    slack_service.setRedis(redis_service);
+        // Connect Kafka producer for sending messages
+        console.log("[Kafka] Connecting producer...");
+        await kafka_service.connectProducer();
+        console.log("[Kafka] ✅ Producer connected");
 
-    // Start Slack Socket Mode listener — enqueues all incoming events to SLACK_QUEUE
-    await slack_service.start();
+        // Set bot user ID for message filtering
+        const botUserId = process.env.SLACK_BOT_USER_ID;
+        if (botUserId) {
+            kafka_service.setBotUserId(botUserId);
+            console.log(`[Kafka] ✅ Bot user ID configured: ${botUserId}`);
+        } else {
+            console.warn("[Kafka] ⚠️ SLACK_BOT_USER_ID not set - bot message filtering may not work correctly");
+        }
 
-    // Start agent runtime loop — dequeues from SLACK_QUEUE and invokes agent per channel
-    // Runs in background (non-blocking — intentionally not awaited)
-    agent_service.startRuntime().catch((err) => {
-        console.error("[AgentService] ✘ Runtime loop crashed:", err);
-    });
+        // Attach Kafka to Slack service so incoming events can be sent to Kafka topic
+        console.log("[Slack] Attaching Kafka service...");
+        slack_service.setKafka(kafka_service);
+        console.log("[Slack] ✅ Kafka attached");
+
+        // Attach Kafka to Agent service so it can consume messages
+        console.log("[Agent] Attaching Kafka service...");
+        agent_service.setKafka(kafka_service);
+        console.log("[Agent] ✅ Kafka attached");
+
+        // Start Slack Socket Mode listener — sends all incoming events to Kafka topic
+        console.log("[Slack] Starting Socket Mode listener...");
+        await slack_service.start();
+        console.log("[Slack] ✅ Socket Mode listener started");
+
+        // Start agent runtime loop — consumes from Kafka topic and invokes agent per channel
+        // Runs in background (non-blocking — intentionally not awaited)
+        console.log("[Agent] Starting runtime loop...");
+        agent_service.startRuntime().catch((err) => {
+            console.error("[AgentService] ❌ Runtime loop crashed:", err);
+            console.error("[AgentService] 📋 Stack trace:", err.stack);
+            process.exit(1); // Exit on critical failure
+        });
+
+        console.log("=".repeat(60));
+        console.log("✅ Server running on port 3000");
+        console.log("✅ All services initialized successfully");
+        console.log("=".repeat(60));
+    } catch (err) {
+        console.error("=".repeat(60));
+        console.error("❌ Server initialization failed:", err);
+        console.error("=".repeat(60));
+        process.exit(1);
+    }
 });
 
 

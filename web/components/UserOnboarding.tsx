@@ -348,13 +348,15 @@ export default function UserOnboarding() {
               <Input
                 id="skills"
                 placeholder="React, Node.js, Python"
-                value={formData.skills?.join(", ")}
-                onChange={(e) =>
-                  updateFormData(
-                    "skills",
-                    e.target.value.split(",").map((s) => s.trim()).filter(Boolean)
-                  )
-                }
+                value={formData.skills?.join(", ") || ""}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // Only split if there's actual content, otherwise set empty array
+                  const skillsArray = value.trim()
+                    ? value.split(",").map((s) => s.trim()).filter(Boolean)
+                    : [];
+                  updateFormData("skills", skillsArray);
+                }}
               />
             </div>
 
@@ -363,13 +365,15 @@ export default function UserOnboarding() {
               <Input
                 id="specializations"
                 placeholder="Frontend, DevOps"
-                value={formData.specializations?.join(", ")}
-                onChange={(e) =>
-                  updateFormData(
-                    "specializations",
-                    e.target.value.split(",").map((s) => s.trim()).filter(Boolean)
-                  )
-                }
+                value={formData.specializations?.join(", ") || ""}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // Only split if there's actual content, otherwise set empty array
+                  const specsArray = value.trim()
+                    ? value.split(",").map((s) => s.trim()).filter(Boolean)
+                    : [];
+                  updateFormData("specializations", specsArray);
+                }}
               />
             </div>
 

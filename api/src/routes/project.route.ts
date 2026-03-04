@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import mongoose from "mongoose";
-import { slack_service, redis_service } from "../index.js";
+import { slack_service, kafka_service } from "../index.js";
 import { Channel, User, GitCredentials } from "../db/mongo.js";
 import { CHANNELS } from "../config/channels.config.js";
 import type { SlackQueueMessage } from "../types.js";
@@ -124,7 +124,7 @@ router.post("/", async (req, res) => {
 
     const { users, invited, pending, metadata, git } = parsed.data;
 
-    try {x
+    try {
         // ── 1. Slugify title and verify channel name is not already taken ──────
         const channelName = slugifyTitle(metadata.title);
 
@@ -251,7 +251,7 @@ router.post("/", async (req, res) => {
                     ...(u.github && { github: u.github }),
                     ...(u.metadata && { metadata: u.metadata }),
                 },
-                { upsert: true, new: true }
+                { upsert: true, returnDocument: 'after' }
             );
             
             userObjectIds.push(userDoc._id);
@@ -287,7 +287,7 @@ router.post("/", async (req, res) => {
                     ...(u.name && { name: u.name }),
                     ...(u.role && { role: u.role }),
                 },
-                { upsert: true, new: true }
+                { upsert: true, returnDocument: 'after' }
             );
             invitedObjectIds.push(userDoc._id);
         }
@@ -367,7 +367,7 @@ router.post("/", async (req, res) => {
             raw: {},
         };
 
-        await redis_service.enqueue(CHANNELS.SLACK_QUEUE, initJob);
+        await kafka_service.sendMessage(CHANNELS.SLACK_QUEUE, initJob, true);
         console.log(`[Project] 🤖 Agent init job enqueued for channel: ${slackChannelId}`);
 
         res.status(201).json({
