@@ -4,6 +4,7 @@ import { RedisService } from "./services/redis/redis.service.js";
 import { AgentService } from "./services/agent/agent.service.js";
 import { GitHubService } from "./services/github/github.service.js";
 import { SlackRawSocket } from "./services/slack/slack.events.new.js";
+import { connectDB } from "./db/mongo.js";
 
 export const redis_service = new RedisService();
 export const slack_service = new SlackRawSocket();
@@ -12,6 +13,9 @@ export const agent_service = new AgentService(redis_service, git_service);
 
 app.listen(3000, async () => {
     console.log(`Server running on port 3000`);
+
+    // Connect to MongoDB
+    await connectDB();
 
     await redis_service.connect();
     console.log("[Redis] Connected");

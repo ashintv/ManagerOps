@@ -179,4 +179,53 @@ export const agentApi = {
     post<{ results: SearchResult[] }>("/api/agent/search", { query, channelId, topK }),
 };
 
-// 
+// ─── User ─────────────────────────────────────────────────────────────────────
+
+export interface SignupInput {
+  slackId: string;
+  slackName: string;
+  name?: string;
+  email?: string;
+  role?: string;
+  skills?: string[];
+  specializations?: string[];
+  experience?: {
+    years?: number;
+    level?: "junior" | "mid" | "senior" | "lead" | "principal";
+    summary?: string;
+  };
+  timezone?: string;
+  availability?: "full-time" | "part-time" | "contract" | "unavailable";
+  github?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface User extends SignupInput {
+  _id: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const userApi = {
+  /** Request OTP for signup */
+  requestOTP: (slackId: string) =>
+    post<{ message: string; expiresIn: string }>("/api/user/request-otp", { slackId }),
+
+  /** Verify OTP code */
+  verifyOTP: (slackId: string, otp: string) =>
+    post<{ message: string; verified: boolean }>("/api/user/verify-otp", { slackId, otp }),
+
+  /** Complete signup (requires verified OTP) */
+  signup: (input: SignupInput) =>
+    post<{ message: string; user: User }>("/api/user/signup", input),
+
+  /** Get user by Slack ID */
+  get: (slackId: string) =>
+    get<{ user: User }>(`/api/user/${slackId}`),
+
+  /** Update user profile */
+  update: (slackId: string, input: Partial<SignupInput>) =>
+    post<{ message: string; user: User }>(`/api/user/${slackId}`, input),
+};
+
+//
