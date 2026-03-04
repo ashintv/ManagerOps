@@ -210,6 +210,41 @@ const OTPSchema = new Schema({
 // TTL index to automatically delete expired OTPs
 OTPSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
+/**
+ * GitCredentials Schema
+ * Stores Git credentials for each channel/project
+ */
+const GitCredentialsSchema = new Schema({
+    channelId: {
+        type: String,
+        required: true,
+        unique: true,
+        index: true
+    },
+    token: {
+        type: String,
+        required: true
+    },
+    owner: {
+        type: String,
+        required: true
+    },
+    repo: {
+        type: String,
+        required: true
+    },
+    createdAt: {
+        type: Date,
+        default: Date.now
+    },
+    updatedAt: {
+        type: Date,
+        default: Date.now
+    }
+}, {
+    timestamps: true
+});
+
 // Create indexes for better query performance
 UserSchema.index({ email: 1 });
 UserSchema.index({ 'experience.level': 1 });
@@ -223,6 +258,7 @@ ChannelSchema.index({ 'team.users.slackId': 1 });
 export const User = mongoose.model('User', UserSchema);
 export const Channel = mongoose.model('Channel', ChannelSchema);
 export const OTP = mongoose.model('OTP', OTPSchema);
+export const GitCredentials = mongoose.model('GitCredentials', GitCredentialsSchema);
 
 // Export connection helper
 export async function connectDB(uri: string = process.env.MONGODB_URI || 'mongodb://admin:admin123@localhost:27017/mops?authSource=admin') {

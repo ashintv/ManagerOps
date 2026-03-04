@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { User, OTP } from "../db/mongo.js";
 import { slack_service } from "../index.js";
+import { generateToken } from "../middleware/auth.middleware.js";
 
 const router = Router();
 
@@ -64,37 +65,34 @@ router.post("/request-otp", async (req: Request, res: Response) => {
 
         // Check if user already exists
         const existingUser = await User.findOne({ slackId });
-        if (existingUser) {
-            return res.status(409).json({
-                error: "User already exists",
-                message: "This Slack ID is already registered",
-            });
-        }
+        const purpose = existingUser ? "login" : "signup";
 
         // Generate OTP
         const otpCode = generateOTP();
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
         // Delete any existing OTPs for this user
-        await OTP.deleteMany({ slackId, purpose: "signup" });
+        await OTP.deleteMany({ slackId });
 
         // Create new OTP record
         const otpRecord = new OTP({
             slackId,
             otp: otpCode,
-            purpose: "signup",
+            purpose,
             expiresAt,
         });
         await otpRecord.save();
 
         // Send OTP via Slack DM
-        await sendOTPToSlack(slackId, otpCode, "signup");
+        await sendOTPToSlack(slackId, otpCode, purpose);
 
-        console.log(`[User] ✅ OTP sent to ${slackId}`);
+        console.log(`[User] ✅ OTP sent to ${slackId} for ${purpose}`);
 
         return res.status(200).json({
             message: "OTP sent successfully",
             expiresIn: "10 minutes",
+            purpose,
+            userExists: !!existingUser,
         });
     } catch (err: any) {
         console.error("[User] ✘ Error sending OTP:", err);
@@ -114,11 +112,10 @@ router.post("/verify-otp", async (req: Request, res: Response) => {
             return res.status(400).json({ error: "slackId and otp are required" });
         }
 
-        // Find valid OTP
+        // Find valid OTP (for either login or signup)
         const otpRecord = await OTP.findOne({
             slackId,
             otp,
-            purpose: "signup",
             verified: false,
             expiresAt: { $gt: new Date() },
         });
@@ -130,15 +127,55 @@ router.post("/verify-otp", async (req: Request, res: Response) => {
             });
         }
 
+        const purpose = otpRecord.purpose;
+
         // Mark OTP as verified
         otpRecord.verified = true;
         await otpRecord.save();
 
-        console.log(`[User] ✅ OTP verified for ${slackId}`);
+        console.log(`[User] ✅ OTP verified for ${slackId} (${purpose})`);
 
+        // If this is a login OTP, generate token immediately
+        if (purpose === "login") {
+            const user = await User.findOne({ slackId });
+            
+            if (!user) {
+                return res.status(404).json({
+                    error: "User not found",
+                    message: "Please complete signup first",
+                });
+            }
+
+            // Generate JWT token
+            const token = generateToken({
+                slackId: user.slackId,
+                slackName: user.slackName,
+                email: user.email || undefined,
+            });
+
+            // Delete the used OTP
+            await OTP.deleteOne({ _id: otpRecord._id });
+
+            return res.status(200).json({
+                message: "Login successful",
+                verified: true,
+                purpose: "login",
+                token,
+                user: {
+                    slackId: user.slackId,
+                    slackName: user.slackName,
+                    name: user.name,
+                    email: user.email,
+                    role: user.role,
+                },
+            });
+        }
+
+        // For signup, just verify and let them proceed to profile form
         return res.status(200).json({
             message: "OTP verified successfully",
             verified: true,
+            purpose: "signup",
         });
     } catch (err: any) {
         console.error("[User] ✘ Error verifying OTP:", err);
@@ -194,11 +231,19 @@ router.post("/signup", async (req: Request, res: Response) => {
         // Delete the used OTP
         await OTP.deleteOne({ _id: verifiedOTP._id });
 
+        // Generate JWT token for immediate login
+        const token = generateToken({
+            slackId: newUser.slackId,
+            slackName: newUser.slackName,
+            email: newUser.email || undefined,
+        });
+
         console.log(`[User] ✅ New user created: ${newUser.slackName} (${newUser.slackId})`);
 
         return res.status(201).json({
             message: "User created successfully",
             user: newUser,
+            token,
         });
     } catch (err: any) {
         console.error("[User] ✘ Error creating user:", err);
