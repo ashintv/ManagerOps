@@ -296,7 +296,7 @@ router.put("/:slackId", async (req: Request, res: Response) => {
         const user = await User.findOneAndUpdate(
             { slackId },
             { $set: updateData },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         );
 
         if (!user) {

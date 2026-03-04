@@ -1,7 +1,7 @@
 import WebSocket from "ws";
 import axios, { type AxiosInstance } from "axios";
 import dotenv from "dotenv";
-import type { RedisService } from "../redis/redis.service.js";
+import type { KafkaService } from "../kafka/kafka.service.js";
 import type { SlackQueueMessage } from "../../types.js";
 import { CHANNELS } from "../../config/channels.config.js";
 dotenv.config();
@@ -16,13 +16,14 @@ dotenv.config();
  *  - Deduplication: tracks processed envelope IDs to avoid double-handling on reconnect
  *  - Auto-reconnect with exponential back-off on close/error
  *  - HTTP API helpers: send messages, read history, manage channels
- *  - Enqueues incoming message/app_mention events to SLACK_QUEUE for agent processing
+ *  - Enqueues incoming message/app_mention events to Kafka topic for agent processing
+ *  - Filters out bot messages and LLM responses
  */
 export class SlackRawSocket {
     private ws: WebSocket | null = null;
     private appToken: string;
     private http: AxiosInstance;
-    private redis: RedisService | null = null;
+    private kafka: KafkaService | null = null;
 
     // Reconnect state
     private reconnectDelay = 1_000;   // starts at 1s, doubles each attempt
@@ -51,11 +52,11 @@ export class SlackRawSocket {
     }
 
     /**
-     * Attach a RedisService so incoming events can be enqueued to SLACK_QUEUE.
-     * Call this after Redis is connected (i.e. after redis_service.connect()).
+     * Attach a KafkaService so incoming events can be enqueued to Kafka topic.
+     * Call this after Kafka producer is connected (i.e. after kafka.connectProducer()).
      */
-    setRedis(redis: RedisService): void {
-        this.redis = redis;
+    setKafka(kafka: KafkaService): void {
+        this.kafka = kafka;
     }
 
     // ─── Socket Mode (WebSocket) ───────────────────────────────────────────────
@@ -300,23 +301,25 @@ export class SlackRawSocket {
     }
 
     /**
-     * Enqueue a SlackQueueMessage to SLACK_QUEUE for agent processing.
-     * Logs a warning if Redis is not yet attached.
+     * Enqueue a SlackQueueMessage to Kafka topic for agent processing.
+     * Logs a warning if Kafka is not yet attached.
+     * Messages are automatically filtered by KafkaService to exclude bot/LLM messages.
      */
     private async enqueueMessage(msg: SlackQueueMessage): Promise<void> {
         if (!msg.text.trim()) {
             console.log(`[Slack] ⏭ Skipping empty message from ${msg.userId}`);
             return;
         }
-        if (!this.redis) {
-            console.warn("[Slack] ⚠ Redis not attached — message not enqueued. Call setRedis() after connect.");
+        if (!this.kafka) {
+            console.warn("[Slack] ⚠ Kafka not attached — message not enqueued. Call setKafka() after connectProducer().");
             return;
         }
         try {
-            await this.redis.enqueue(CHANNELS.SLACK_QUEUE, msg);
-            console.log(`[Slack] ✔ Enqueued [${msg.eventType}] from ${msg.userId} in ${msg.channelId} → ${CHANNELS.SLACK_QUEUE}`);
+            // Send to Kafka topic - filtering happens inside KafkaService.sendMessage()
+            await this.kafka.sendMessage(CHANNELS.SLACK_QUEUE, msg);
+            console.log(`[Slack] ✔ Sent [${msg.eventType}] from ${msg.userId} in ${msg.channelId} → Kafka topic: ${CHANNELS.SLACK_QUEUE}`);
         } catch (err) {
-            console.error("[Slack] ✘ Failed to enqueue message:", err);
+            console.error("[Slack] ✘ Failed to send message to Kafka:", err);
         }
     }
 
