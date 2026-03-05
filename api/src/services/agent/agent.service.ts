@@ -21,7 +21,6 @@ const model = new ChatOllama({
 export class AgentService {
     private redis: RedisService;
     private kafka: KafkaService | null = null;
-    /** Single shared Milvus store — used by both AgentService and ToolService */
     private store: MilvusStore;
     private toolService: ToolService;
     private slackSocket: SlackRawSocket;
@@ -29,7 +28,6 @@ export class AgentService {
     constructor(redis: RedisService, githubService: GitHubService) {
         this.redis = redis;
         this.slackSocket = new SlackRawSocket();
-        // Create a single MilvusStore and pass it into ToolService to avoid duplicate connections
         this.store = new MilvusStore();
         this.toolService = new ToolService(redis, githubService, this.slackSocket, this.store);
         this.store.ready.then(() => {
