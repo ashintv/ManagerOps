@@ -36,8 +36,8 @@
 ┌──────────────────────────────────────────────────────────────────┐
 │                  M-ops API  (Node.js / Express :3000)            │
 │                                                                  │
-│  ┌─────────────┐  enqueue  ┌─────────┐  dequeue  ┌───────────┐  │
-│  │SlackRawSocket│ ────────► │  Redis  │ ─────────► │  Agent   │  │
+│  ┌─────────────┐  produce  ┌─────────┐  consume  ┌───────────┐  │
+│  │SlackRawSocket│ ────────► │  Kafka  │ ─────────► │  Agent   │  │
 │  │ (WS listener)│           │  Queue  │            │ Runtime  │  │
 │  └─────────────┘           └─────────┘            └────┬──────┘  │
 │                                                         │ tools   │
@@ -58,9 +58,9 @@
 **Core runtime loop:**
 
 1. A Slack user sends a message or `@mentions` the bot.
-2. [`SlackRawSocket`](api/src/services/slack/slack.events.new.ts:21) receives the event over a raw WebSocket, ACKs it within 3 s, and pushes a [`SlackQueueMessage`](api/src/types.ts:30) onto the Redis `slack_queue` list.
-3. [`AgentService.startRuntime()`](api/src/services/agent/agent.service.ts:111) runs a blocking `BLPOP` loop, dequeues the message, and invokes a `DeepAgent` (LangGraph ReAct agent backed by a local Ollama model).
-4. The agent decides which tools to call (GitHub, Slack, document search) and posts its final reply back to the originating Slack channel/thread.
+2. [`SlackRawSocket`](api/src/services/slack/slack.events.new.ts:22) receives the event over a raw WebSocket, ACKs it within 3 s, filters bot messages, and produces a [`SlackQueueMessage`](api/src/types.ts:30) to the Kafka `slack_queue` topic.
+3. [`AgentService.startRuntime()`](api/src/services/agent/agent.service.ts:104) subscribes to the Kafka topic, consumes messages, applies additional bot filtering, and invokes a `DeepAgent` (LangGraph ReAct agent backed by a local Ollama model).
+4. The agent decides which tools to call (GitHub, Slack, document search) and uses the `slack_sendMessage` tool to post its reply back to the originating Slack channel/thread.
 
 ---
 
