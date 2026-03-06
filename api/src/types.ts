@@ -86,3 +86,33 @@ export interface SlackQueueMessage {
     /** Full raw Slack event payload — kept for any fields not promoted above */
     raw: Record<string, unknown>;
 }
+
+/** Task status types */
+export type TaskStatus = "pending" | "in_progress" | "blocked" | "review" | "completed" | "cancelled";
+export type TaskPriority = "low" | "medium" | "high" | "critical";
+
+/** Task - simple task with assignees and status */
+export interface Task {
+    _id: string;
+    channelId: string;
+    title: string;
+    description?: string;
+    assignedTo: string[]; // Array of User ObjectIds
+    status: TaskStatus;
+    priority: TaskPriority;
+    estimatedHours?: number;
+    actualHours?: number;
+    dueDate?: string; // ISO date string
+    completedAt?: string; // ISO date string
+    githubIssueUrl?: string;
+    githubIssueNumber?: number;
+    tags: string[];
+    notes?: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** Populated task with user details */
+export interface PopulatedTask extends Omit<Task, 'assignedTo'> {
+    assignedTo: ProjectMember[];
+}
