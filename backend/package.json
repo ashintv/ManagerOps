@@ -1,0 +1,53 @@
+{
+  "name": "m-ops",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "tsx watch --clear-screen src/index.ts",
+    "dev:api": "tsx watch --clear-screen src/api.ts",
+    "dev:wss": "tsx watch --clear-screen src/wss.ts",
+    "dev:agent": "tsx watch --clear-screen src/agent.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "start:api": "node dist/api.js",
+    "start:wss": "node dist/wss.js",
+    "start:agent": "node dist/agent.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@langchain/community": "^1.1.20",
+    "@langchain/core": "^1.1.29",
+    "@langchain/ollama": "^1.2.5",
+    "@langchain/tavily": "^1.2.0",
+    "@slack/socket-mode": "^2.0.0",
+    "@slack/web-api": "^7.14.1",
+    "@types/axios": "^0.9.36",
+    "@types/cors": "^2.8.19",
+    "@types/dotenv": "^6.1.1",
+    "@types/express": "^5.0.6",
+    "@zilliz/milvus2-sdk-node": "^2.6.10",
+    "axios": "^1.13.6",
+    "cors": "^2.8.6",
+    "deepagents": "^1.8.1",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "kafkajs": "^2.2.4",
+    "langchain": "^1.2.28",
+    "mongoose": "^9.2.4",
+    "redis": "^4.7.0",
+    "ws": "^8.19.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^25.3.2",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}
