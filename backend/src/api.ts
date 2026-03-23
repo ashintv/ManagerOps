@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { connectDB } from "./db/mongo.js";
 import { createLogger } from "./utils/logger.js";
+import { kafka_service } from "./config.js";
 import express from "express";
 import agentRoutes from "./routes/agent.route.js";
 import projectRoutes from "./routes/project.route.js";
@@ -36,6 +37,11 @@ app.listen(PORT, async () => {
         await connectDB();
         logger.info("✅ MongoDB connected successfully");
 
+        // Connect Kafka producer for sending messages
+        logger.info("Connecting to Kafka producer...");
+        await kafka_service.connectProducer();
+        logger.info("✅ Kafka producer connected successfully");
+
         logger.separator();
         logger.info(`✅ Express API Service running on port ${PORT}`);
         logger.info("✅ All services initialized successfully");
@@ -49,13 +55,15 @@ app.listen(PORT, async () => {
 });
 
 // Graceful shutdown
-process.on('SIGTERM', () => {
+process.on('SIGTERM', async () => {
     logger.info("SIGTERM signal received: closing HTTP server");
+    await kafka_service.disconnect();
     process.exit(0);
 });
 
-process.on('SIGINT', () => {
+process.on('SIGINT', async () => {
     logger.info("SIGINT signal received: closing HTTP server");
+    await kafka_service.disconnect();
     process.exit(0);
 });
 

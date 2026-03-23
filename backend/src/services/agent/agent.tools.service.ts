@@ -44,14 +44,36 @@ export class ToolService {
       repo:  stored?.repo  ?? process.env.GITHUB_REPO  ?? "",
     };
 
-    return [
-      ...this.getGitHubTools(cred),
-      ...this.getSlackTools(channel),
-      this.getSearchDocumentsTool(channel),
-      this.getListProjectMembersTool(channel),
-      ...this.getTaskTools(channel, cred),
-    ];
+    // Get all task tools
+    const allTaskTools = this.getTaskTools(channel, cred);
+
+    // Return tools organized by category for granular allocation
+    return {
+      // Slack tools (Deep Agent only)
+      slackTools: [...this.getSlackTools(channel)],
+      
+      // Documentation (Query Handler, Report Generator)
+      searchDocumentsTool: this.getSearchDocumentsTool(channel),
+      
+      // Team data (Query Handler, Task Allocator, Report Generator)
+      listProjectMembersTool: this.getListProjectMembersTool(channel),
+      
+      // Individual task tools filtered by name
+      listTasksTool: this.getToolsByName(allTaskTools, ['listTasks'])[0],
+      createTaskTool: this.getToolsByName(allTaskTools, ['createTask'])[0],
+      updateTaskTool: this.getToolsByName(allTaskTools, ['updateTask'])[0],
+      getTaskHistoryTool: this.getToolsByName(allTaskTools, ['getTaskHistory'])[0],
+      getTaskReportTool: this.getToolsByName(allTaskTools, ['getTaskReport'])[0],
+      getUserPerformanceTool: this.getToolsByName(allTaskTools, ['getUserPerformance'])[0],
+      
+      // All task tools together (for backward compatibility)
+      taskTools: allTaskTools,
+      
+      // Legacy GitHub tools (kept for backward compatibility)
+      gitTools: [...this.getGitHubTools(cred)],
+    };
   }
+
 
   // ─── GitHub Tools ────────────────────────────────────────────────────────────
 
@@ -158,6 +180,11 @@ export class ToolService {
    */
   getSlackTools(channel: string) {
 
+
+    //no more used a agent is for a channel no need of this tools
+    // removed as part of optimization 
+    // removed from return array
+    // kept as lagacy
     const listChannelsTool = tool(
       async () => {
         return await this.slackService.listChannels();
@@ -169,6 +196,7 @@ export class ToolService {
       }
     );
 
+    
     const addMembersTool = tool(
       async ({ users }) => {
         try {
@@ -186,6 +214,7 @@ export class ToolService {
       }
     );
 
+    // in case of summarization context base questions
     const readHistoryTool = tool(
       async ({ limit }) => {
         try {
@@ -202,6 +231,7 @@ export class ToolService {
         }),
       }
     );
+
 
     const sendMessageTool = tool(
       async ({ text, threadTs }) => {
@@ -221,25 +251,9 @@ export class ToolService {
       }
     );
 
-    const createChannelTool = tool(
-      async ({ name, is_private }) => {
-        try {
-          return await this.slackService.createChannel(name, is_private ?? false);
-        } catch (err) {
-          return `Error in slack_createChannel: ${err}`;
-        }
-      },
-      {
-        name: "slack_createChannel",
-        description: "Create a new Slack channel.",
-        schema: z.object({
-          name: z.string().describe("Channel name (lowercase, no spaces)"),
-          is_private: z.boolean().optional().default(false).describe("Whether the channel should be private"),
-        }),
-      }
-    );
 
-    return [listChannelsTool, addMembersTool, readHistoryTool, sendMessageTool, createChannelTool];
+    // allowed tools for major agent
+    return [addMembersTool, readHistoryTool, sendMessageTool];
   }
 
   // ─── Project Members Tool ─────────────────────────────────────────────────
@@ -718,8 +732,59 @@ export class ToolService {
       }
     );
 
-    return [listTasksTool, createTaskTool, updateTaskTool, getTaskReportTool, getTaskHistoryTool, getUserPerformanceTool];
+    return [
+      listTasksTool,
+      createTaskTool,
+      updateTaskTool,
+      getTaskHistoryTool,
+      getTaskReportTool,
+      getUserPerformanceTool
+    ];
+  }
+
+  // ─── Tool Filtering Helpers ───────────────────────────────────────────────
+
+  /**
+   * Get specific tools by name from task tools array
+   */
+  private getToolsByName(tools: any[], names: string[]) {
+    return tools.filter(tool => names.includes(tool.name));
+  }
+
+  /**
+   * Get read-only task tools (for Query Handler and Report Generator)
+   */
+  getReadOnlyTaskTools(channel: string, cred: Credentials) {
+    const allTaskTools = this.getTaskTools(channel, cred);
+    return this.getToolsByName(allTaskTools, [
+      'listTasks',
+      'getTaskHistory',
+      'getTaskReport',
+      'getUserPerformance'
+    ]);
+  }
+
+  /**
+   * Get write task tools (for Task Allocator)
+   */
+  getWriteTaskTools(channel: string, cred: Credentials) {
+    const allTaskTools = this.getTaskTools(channel, cred);
+    return this.getToolsByName(allTaskTools, [
+      'createTask',
+      'updateTask'
+    ]);
+  }
+
+  /**
+   * Get analytics tools (for Task Allocator and Report Generator)
+   */
+  getAnalyticsTools(channel: string, cred: Credentials) {
+    const allTaskTools = this.getTaskTools(channel, cred);
+    return this.getToolsByName(allTaskTools, [
+      'getTaskReport',
+      'getUserPerformance'
+    ]);
   }
 }
 
-// 
+//
