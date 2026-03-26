@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { agent_service } from "../index.js";
-
+import { agent_service } from "../config.js";
 const router = Router();
 
 // ─── Zod Schemas ──────────────────────────────────────────────────────────────

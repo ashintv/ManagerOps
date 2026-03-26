@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { slack_service } from "../index.js";
+import { slack_service } from "../config.js"; 
 
 const router = Router();
 

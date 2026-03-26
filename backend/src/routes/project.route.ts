@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import mongoose from "mongoose";
-import { slack_service, kafka_service } from "../index.js";
+import { slack_service, kafka_service } from "../config.js";
 import { Channel, User, GitCredentials } from "../db/mongo.js";
 import { CHANNELS } from "../config/channels.config.js";
 import type { SlackQueueMessage } from "../types.js";

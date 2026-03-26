@@ -1,4 +1,7 @@
 import { createClient, type RedisClientType } from "redis";
+import { createLogger } from "../../utils/logger.js";
+
+const logger = createLogger("Redis");
 
 /**
  * RedisService
@@ -16,8 +19,8 @@ export class RedisService {
         this.client = createClient({ url }) as RedisClientType;
         this.subscriber = createClient({ url }) as RedisClientType;
 
-        this.client.on("error", (err: Error) => console.error("[Redis] client error:", err));
-        this.subscriber.on("error", (err: Error) => console.error("[Redis] subscriber error:", err));
+        this.client.on("error", (err: Error) => logger.error("Client error", err));
+        this.subscriber.on("error", (err: Error) => logger.error("Subscriber error", err));
     }
 
     /**

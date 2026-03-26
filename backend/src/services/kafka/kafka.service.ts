@@ -1,4 +1,7 @@
 import { Kafka, type Producer, type Consumer, type EachMessagePayload } from "kafkajs";
+import { createLogger } from "../../utils/logger.js";
+
+const logger = createLogger("Kafka");
 
 /**
  * KafkaService
@@ -43,7 +46,7 @@ export class KafkaService {
      */
     setBotUserId(botUserId: string): void {
         this.botUserId = botUserId;
-        console.log(`[Kafka] Bot user ID set to: ${botUserId}`);
+        logger.info(`Bot user ID set to: ${botUserId}`);
     }
 
     /**
@@ -54,26 +57,26 @@ export class KafkaService {
     private shouldFilterMessage(message: any): boolean {
         // Filter out messages from the bot itself
         if (this.botUserId && message.userId === this.botUserId) {
-            console.log(`[Kafka] 🚫 Filtering bot message from ${message.userId}`);
+            logger.debug(`🚫 Filtering bot message from ${message.userId}`);
             return true;
         }
 
         // Filter out messages with bot_id (bot messages)
         if (message.raw?.bot_id) {
-            console.log(`[Kafka] 🚫 Filtering bot message with bot_id: ${message.raw.bot_id}`);
+            logger.debug(`🚫 Filtering bot message with bot_id: ${message.raw.bot_id}`);
             return true;
         }
 
         // Filter out messages with bot_profile (bot messages)
         if (message.raw?.bot_profile) {
-            console.log(`[Kafka] 🚫 Filtering bot message with bot_profile: ${message.raw.bot_profile?.id}`);
+            logger.debug(`🚫 Filtering bot message with bot_profile: ${message.raw.bot_profile?.id}`);
             return true;
         }
 
         // Filter out messages with subtype (system messages, bot messages, etc.)
         // BUT allow thread_broadcast subtype (user messages shared to channel)
         if (message.raw?.subtype && message.raw.subtype !== 'thread_broadcast') {
-            console.log(`[Kafka] 🚫 Filtering message with subtype: ${message.raw.subtype}`);
+            logger.debug(`🚫 Filtering message with subtype: ${message.raw.subtype}`);
             return true;
         }
 

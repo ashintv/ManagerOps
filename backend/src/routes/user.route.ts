@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { User, OTP } from "../db/mongo.js";
-import { slack_service } from "../index.js";
+import { slack_service } from "../config.js";
 import { generateToken } from "../middleware/auth.middleware.js";
 
 const router = Router();

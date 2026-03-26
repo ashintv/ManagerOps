@@ -4,7 +4,10 @@ import dotenv from "dotenv";
 import type { KafkaService } from "../kafka/kafka.service.js";
 import type { SlackQueueMessage } from "../../types.js";
 import { CHANNELS } from "../../config/channels.config.js";
+import { createLogger } from "../../utils/logger.js";
 dotenv.config();
+
+const logger = createLogger("Slack");
 
 /**
  * SlackRawSocket
@@ -101,7 +104,7 @@ export class SlackRawSocket {
         this.ws = new WebSocket(url, { autoPong: true });
 
         this.ws.on("open", () => {
-            console.log("[Slack] ✅ WebSocket connected");
+            logger.info("✅ WebSocket connected");
             this.reconnectDelay = 1_000; // reset back-off on successful connect
         });
 
@@ -110,18 +113,18 @@ export class SlackRawSocket {
                 const frame = JSON.parse(data.toString());
                 await this.handleFrame(frame);
             } catch (err) {
-                console.error("[Slack] ✘ Failed to parse message:", err);
+                logger.error("✘ Failed to parse message", err);
             }
         });
 
         this.ws.on("close", (code, reason) => {
-            console.warn(`[Slack] ❌ WebSocket closed (${code}): ${reason?.toString() ?? ""}`);
+            logger.warn(`❌ WebSocket closed (${code}): ${reason?.toString() ?? ""}`);
             if (!this.stopping) this.scheduleReconnect();
         });
 
         this.ws.on("error", (err) => {
             // 'close' fires after 'error', reconnect is handled there
-            console.error("[Slack] WebSocket error:", err.message);
+            logger.error("WebSocket error: " + err.message);
         });
     }
 
@@ -131,11 +134,11 @@ export class SlackRawSocket {
 
         switch (type) {
             case "hello":
-                console.log("[Slack] 👋 Hello received");
+                logger.info("👋 Hello received");
                 break;
 
             case "disconnect":
-                console.warn("[Slack] ⚠ Disconnect requested:", frame.reason);
+                logger.warn("⚠ Disconnect requested: " + frame.reason);
                 this.ws?.close();
                 break;
 
@@ -151,7 +154,7 @@ export class SlackRawSocket {
             case "slash_commands": {
                 // Deduplicate: skip if we've already processed this envelope
                 if (envelope_id && this.seenEnvelopes.has(envelope_id)) {
-                    console.log(`[Slack] ⏭ Duplicate envelope skipped: ${envelope_id}`);
+                    logger.debug(`⏭ Duplicate envelope skipped: ${envelope_id}`);
                     await this.ack(envelope_id); // still ACK so Slack doesn't retry
                     break;
                 }
@@ -162,7 +165,7 @@ export class SlackRawSocket {
 
                 // Process asynchronously — errors won't affect the ACK
                 this.processEvent(payload, envelope_id).catch((err) =>
-                    console.error("[Slack] ✘ processEvent error:", err)
+                    logger.error("✘ processEvent error", err)
                 );
                 break;
             }
@@ -177,7 +180,7 @@ export class SlackRawSocket {
     private async ack(envelopeId: string) {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
         this.ws.send(JSON.stringify({ envelope_id: envelopeId }));
-        console.log("[Slack] ✔ ACK sent:", envelopeId);
+        logger.debug("✔ ACK sent: " + envelopeId);
     }
 
     /** Track an envelope ID for deduplication (rolling window of MAX_SEEN) */
@@ -194,7 +197,7 @@ export class SlackRawSocket {
 
     private scheduleReconnect() {
         if (this.reconnectTimer) return;
-        console.log(`[Slack] 🔄 Reconnecting in ${this.reconnectDelay / 1000}s...`);
+        logger.info(`🔄 Reconnecting in ${this.reconnectDelay / 1000}s...`);
         this.reconnectTimer = setTimeout(async () => {
             this.reconnectTimer = undefined;
             await this.start();
@@ -212,21 +215,21 @@ export class SlackRawSocket {
         const innerType = innerEvent?.type ?? eventType;
         const teamId: string = payload?.team_id ?? innerEvent?.team ?? "";
 
-        console.log(`[Slack] 🔥 Event type: ${eventType} | inner: ${innerType}`);
-        console.log(`[Slack] 📦 Payload:`, JSON.stringify(innerEvent, null, 2));
+        logger.debug(`🔥 Event type: ${eventType} | inner: ${innerType}`);
+        logger.debug("📦 Payload", innerEvent);
 
         switch (innerType) {
             // ── Message (DM, group, channel) ───────────────────────────────────
             case "message": {
                 // Skip system subtypes (channel_join, message_changed, etc.)
                 if (innerEvent.subtype) {
-                    console.log(`[Slack] ⏭ Skipping message with subtype: ${innerEvent.subtype}`);
+                    logger.debug(`⏭ Skipping message with subtype: ${innerEvent.subtype}`);
                     break;
                 }
                 
                 // Skip bot messages (critical to prevent loops)
                 if (innerEvent.bot_id || innerEvent.bot_profile) {
-                    console.log(`[Slack] ⏭ Skipping bot message from bot_id: ${innerEvent.bot_id}`);
+                    logger.debug(`⏭ Skipping bot message from bot_id: ${innerEvent.bot_id}`);
                     break;
                 }
 
@@ -239,17 +242,17 @@ export class SlackRawSocket {
 
                 // Additional safety check - skip if no user (bot messages sometimes lack user field)
                 if (!user) {
-                    console.log(`[Slack] ⏭ Skipping message with no user field`);
+                    logger.debug("⏭ Skipping message with no user field");
                     break;
                 }
 
                 // CRITICAL: Skip if user is the bot itself
                 if (user === this.botUserId) {
-                    console.log(`[Slack] ⏭ Skipping message from bot user: ${user}`);
+                    logger.debug(`⏭ Skipping message from bot user: ${user}`);
                     break;
                 }
 
-                console.log(`[Slack] 💬 Message from ${user} in ${channel} [${channelType}]: ${text}`);
+                logger.info(`💬 Message from ${user} in ${channel} [${channelType}]: ${text}`);
 
                 // Enqueue to SLACK_QUEUE for agent processing
                 await this.enqueueMessage({
@@ -272,7 +275,7 @@ export class SlackRawSocket {
             case "app_mention": {
                 // Skip bot messages (shouldn't happen, but safety first)
                 if (innerEvent.bot_id || innerEvent.bot_profile) {
-                    console.log(`[Slack] ⏭ Skipping bot app_mention from bot_id: ${innerEvent.bot_id}`);
+                    logger.debug(`⏭ Skipping bot app_mention from bot_id: ${innerEvent.bot_id}`);
                     break;
                 }
 
@@ -284,14 +287,14 @@ export class SlackRawSocket {
 
                 // Skip if no user or if user is the bot itself
                 if (!user || user === this.botUserId) {
-                    console.log(`[Slack] ⏭ Skipping app_mention from bot user or no user: ${user}`);
+                    logger.debug(`⏭ Skipping app_mention from bot user or no user: ${user}`);
                     break;
                 }
 
                 // Strip the mention tag (e.g. <@U0AHVQFG90C>)
                 const text = rawText.replace(/<@[A-Z0-9]+>/g, "").trim();
 
-                console.log(`[Slack] 🤖 Mention from ${user} in ${channel}: ${text}`);
+                logger.info(`🤖 Mention from ${user} in ${channel}: ${text}`);
 
                 // Enqueue to SLACK_QUEUE for agent processing
                 await this.enqueueMessage({
@@ -312,27 +315,27 @@ export class SlackRawSocket {
 
             // ── Member joined / left ───────────────────────────────────────────
             case "member_joined_channel":
-                console.log(`[Slack] 👤 User ${innerEvent.user} joined ${innerEvent.channel}`);
+                logger.info(`👤 User ${innerEvent.user} joined ${innerEvent.channel}`);
                 break;
 
             case "member_left_channel":
-                console.log(`[Slack] 👤 User ${innerEvent.user} left ${innerEvent.channel}`);
+                logger.info(`👤 User ${innerEvent.user} left ${innerEvent.channel}`);
                 break;
 
             // ── Channel created ────────────────────────────────────────────────
             case "channel_created": {
                 const ch = innerEvent.channel;
-                console.log(`[Slack] 📢 Channel created: ${ch?.name} (${ch?.id})`);
+                logger.info(`📢 Channel created: ${ch?.name} (${ch?.id})`);
                 break;
             }
 
             // ── App Home opened ────────────────────────────────────────────────
             case "app_home_opened":
-                console.log(`[Slack] 🏠 App Home opened by ${innerEvent.user}`);
+                logger.info(`🏠 App Home opened by ${innerEvent.user}`);
                 break;
 
             default:
-                console.log(`[Slack] ℹ️  Unhandled inner event type: ${innerType}`);
+                logger.debug(`ℹ️  Unhandled inner event type: ${innerType}`);
         }
     }
 
@@ -343,19 +346,19 @@ export class SlackRawSocket {
      */
     private async enqueueMessage(msg: SlackQueueMessage): Promise<void> {
         if (!msg.text.trim()) {
-            console.log(`[Slack] ⏭ Skipping empty message from ${msg.userId}`);
+            logger.debug(`⏭ Skipping empty message from ${msg.userId}`);
             return;
         }
         if (!this.kafka) {
-            console.warn("[Slack] ⚠ Kafka not attached — message not enqueued. Call setKafka() after connectProducer().");
+            logger.warn("⚠ Kafka not attached — message not enqueued. Call setKafka() after connectProducer().");
             return;
         }
         try {
             // Send to Kafka topic - filtering happens inside KafkaService.sendMessage()
             await this.kafka.sendMessage(CHANNELS.SLACK_QUEUE, msg);
-            console.log(`[Slack] ✔ Sent [${msg.eventType}] from ${msg.userId} in ${msg.channelId} → Kafka topic: ${CHANNELS.SLACK_QUEUE}`);
+            logger.info(`✔ Sent [${msg.eventType}] from ${msg.userId} in ${msg.channelId} → Kafka topic: ${CHANNELS.SLACK_QUEUE}`);
         } catch (err) {
-            console.error("[Slack] ✘ Failed to send message to Kafka:", err);
+            logger.error("✘ Failed to send message to Kafka", err);
         }
     }
 
@@ -367,7 +370,7 @@ export class SlackRawSocket {
             this.reconnectTimer = undefined;
         }
         this.ws?.close();
-        console.log("[Slack] 🛑 Socket stopped");
+        logger.info("🛑 Socket stopped");
     }
 
     // ─── Slack HTTP API ────────────────────────────────────────────────────────
